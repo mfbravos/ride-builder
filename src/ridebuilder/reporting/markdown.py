@@ -24,8 +24,9 @@ class MarkdownReportGenerator:
             f"Target: **{template.target_distance.kilometers:.1f} km** · "
             f"Theme: **{_escape(template.theme)}** · Candidates: **{len(ranked)}**",
             "",
-            "| Rank | Candidate | Provider | Score | Distance | Climbing | Duration | Stages |",
-            "| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+            "| Rank | Candidate | Strategy | Score | Distance | Bike infra | Residential | "
+            "Major roads | Repeated | Loops |",
+            "| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         ]
         for rank, candidate in enumerate(ranked, start=1):
             lines.append(
@@ -34,12 +35,14 @@ class MarkdownReportGenerator:
                     (
                         str(rank),
                         f"`{_escape(candidate.id)}`",
-                        _escape(candidate.provider),
+                        _escape(candidate.strategy or "provider-default"),
                         _score(candidate),
                         f"{candidate.metrics.distance_meters / 1000:.1f} km",
-                        _meters(candidate.metrics.elevation_gain_meters),
-                        _duration(candidate.metrics.estimated_duration_seconds),
-                        str(len(candidate.stages)),
+                        _percent(candidate.metrics.bike_path_percent),
+                        _percent(candidate.metrics.residential_percent),
+                        _percent(candidate.metrics.major_road_percent),
+                        _percent(candidate.metrics.repeated_roads_percent),
+                        str(candidate.quality.rectangular_loop_count) if candidate.quality else "—",
                     )
                 )
                 + " |"
@@ -55,6 +58,29 @@ class MarkdownReportGenerator:
                     "",
                 ]
             )
+            if candidate.score_components:
+                lines.extend(
+                    [
+                        "Score components:",
+                        "",
+                        "| Component | Value | Weight | Evidence |",
+                        "| --- | ---: | ---: | --- |",
+                    ]
+                )
+                lines.extend(
+                    "| "
+                    + " | ".join(
+                        (
+                            _escape(component.name),
+                            f"{component.value:.1f}",
+                            f"{component.weight:.2f}",
+                            _escape(component.explanation or "—"),
+                        )
+                    )
+                    + " |"
+                    for component in candidate.score_components
+                )
+                lines.append("")
             if candidate.notes:
                 lines.extend(["Notes:", ""])
                 lines.extend(f"- {_escape(note)}" for note in candidate.notes)
@@ -74,6 +100,10 @@ def _score(candidate: RouteCandidate) -> str:
 
 def _meters(value: float | None) -> str:
     return f"{value:.0f} m" if value is not None else "—"
+
+
+def _percent(value: float | None) -> str:
+    return f"{value:.1f}%" if value is not None else "—"
 
 
 def _duration(seconds: float | None) -> str:

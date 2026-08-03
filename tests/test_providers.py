@@ -42,8 +42,17 @@ def test_graphhopper_adapter_geocodes_and_routes_with_normalized_metrics() -> No
                         "distance": 1234.5,
                         "time": 321000,
                         "ascend": 87,
-                        "points": {"coordinates": [[-122.67, 45.52], [-122.66, 45.53]]},
+                        "points": {
+                            "coordinates": [[-122.67, 45.52, 11.5], [-122.66, 45.53, 18.25]]
+                        },
                         "instructions": [{}, {}, {}],
+                        "details": {
+                            "road_class": [[0, 1, "cycleway"]],
+                            "surface": [[0, 1, "asphalt"]],
+                            "road_environment": [[0, 1, "road"]],
+                            "bike_network": [[0, 1, "local"]],
+                            "street_name": [[0, 1, "Coffee Road"]],
+                        },
                     }
                 ]
             },
@@ -72,10 +81,20 @@ def test_graphhopper_adapter_geocodes_and_routes_with_normalized_metrics() -> No
             assert stage.metrics.estimated_duration_seconds == pytest.approx(321)
             assert stage.metrics.elevation_gain_meters == pytest.approx(87)
             assert len(stage.geometry.points) == 2
+            assert stage.geometry.points[0].elevation_meters == pytest.approx(11.5)
+            assert stage.path_details["road_class"][0].value == "cycleway"
+            assert stage.path_details["street_name"][0].value == "Coffee Road"
 
     asyncio.run(scenario())
     route_body = json.loads(requests[1].content)
     assert route_body["profile"] == "bike"
+    assert route_body["details"] == [
+        "road_class",
+        "surface",
+        "road_environment",
+        "bike_network",
+        "street_name",
+    ]
     assert {"if": "road_environment == FERRY", "multiply_by": 0} in route_body["custom_model"][
         "priority"
     ]
@@ -173,6 +192,7 @@ def test_openrouteservice_adapter_geocodes_and_routes_geojson() -> None:
             assert results[0].confidence == pytest.approx(0.9)
             assert stage.metrics.distance_meters == pytest.approx(2000)
             assert stage.metrics.turn_count == 2
+            assert stage.geometry.points[-1].elevation_meters == pytest.approx(20)
 
     asyncio.run(scenario())
     assert route_request[0].headers["Authorization"] == "secret"

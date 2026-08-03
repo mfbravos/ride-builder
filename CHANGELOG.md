@@ -9,3 +9,21 @@
 - Add structured provider capabilities, SQLite run/cache persistence, and rate limiting.
 - Add the complete `ridebuilder build` workflow, examples, offline integration tests, and CI.
 - Rank automatic stop counts and orders by estimated target distance before provider calls.
+- Allow a single candidate for explicitly prescribed itineraries.
+- Add provider path-detail normalization and configurable segment/route quality scoring.
+- Detect repeated edges, U-turns, parallel returns, disconnected/fallback geometry, and
+  unexplained rectangular loops while documenting verified corridor and endpoint-access cases.
+- Add strategy-specific, ordered LineString/MultiLineString corridor shaping without changing
+  fixed stop order.
+- Add quality-aware comparison maps, measurable route-decision and baseline reports, and named
+  GPX 1.1 POI/Start/Finish waypoints.
+- Add the live Bakersfield hot-chicken fixture using Quailwood Park, verified Kern River,
+  Riverlakes, Panorama, and City bikeway geometry.
+- Make pytest source-first so installed wheels cannot mask current source changes.
+- Add a loopback-only web app with a guided ride form, background builds, an embedded map,
+  downloadable artifacts, automatic `.env.local` loading, and a Bakersfield preset.
+- Make universal one-segment, waypoint-plus-track GPX the default; add Ride with GPS, Komoot,
+  staged, and dense advanced-route profiles with elevation preservation and sparse-route checks.
+- Penalize sub-half-mile same-corridor neighborhood diversions and local-street zigzags while
+  retaining verified bicycle-facility, safety-bypass, useful-alternative, and destination-access
+  exceptions; add corridor-continuity and navigation-simplicity scoring, reports, and map layers.

@@ -194,7 +194,11 @@ class OpenRouteServiceProvider(BaseRoutingProvider):
                 to_poi_id="end",
                 geometry=RouteGeometry(
                     points=[
-                        Coordinate(latitude=float(item[1]), longitude=float(item[0]))
+                        Coordinate(
+                            latitude=float(item[1]),
+                            longitude=float(item[0]),
+                            elevation_meters=(float(item[2]) if len(item) >= 3 else None),
+                        )
                         for item in coordinates
                         if isinstance(item, list) and len(item) >= 2
                     ]

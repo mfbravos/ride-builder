@@ -54,9 +54,7 @@ class CandidateProvider:
                 geometry=RouteGeometry(points=[start, end]),
                 metrics=RouteMetrics(
                     distance_meters=(
-                        haversine_meters(start, end) * 1.2
-                        if self.geographic_distances
-                        else 10_000
+                        haversine_meters(start, end) * 1.2 if self.geographic_distances else 10_000
                     )
                 ),
             )
@@ -154,6 +152,26 @@ def test_fixed_order_candidates_are_diversified_by_routing_profile() -> None:
         RoutingProfile.GRAVEL,
     ]
     assert all(candidate.stages[0].to_poi_id == "a" for candidate in candidates)
+
+
+def test_fixed_order_can_generate_one_prescribed_candidate() -> None:
+    template = RideTemplate.model_validate(
+        {
+            "name": "Prescribed coffee route",
+            "start": "home",
+            "target_distance": "20 km",
+            "theme": "coffee",
+            "stops": ["a", "b"],
+            "candidate_count": 1,
+        }
+    )
+    pois = [_poi("home", -122.7, category="start"), _poi("a", -122.69), _poi("b", -122.68)]
+    provider = CandidateProvider()
+
+    candidates = asyncio.run(DiversifiedCandidateGenerator(provider).generate(template, pois))
+
+    assert len(candidates) == 1
+    assert provider.profiles == [RoutingProfile.ROAD]
 
 
 def test_automatic_generation_varies_stop_count_to_approach_target() -> None:

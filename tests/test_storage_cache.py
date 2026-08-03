@@ -66,9 +66,7 @@ class CountingProvider:
     ) -> RouteCandidate:
         del constraints
         self.route_calls += 1
-        stages = [
-            _stage(start, end, index) for index, (start, end) in enumerate(pairwise(points))
-        ]
+        stages = [_stage(start, end, index) for index, (start, end) in enumerate(pairwise(points))]
         return RouteCandidate(
             id=f"counting-{profile.value}",
             provider=self.name,
@@ -111,9 +109,7 @@ def test_sqlite_store_round_trips_domain_records_and_expires_cache(tmp_path: Pat
     points = [pois[0].coordinate, pois[1].coordinate]
     assert all(point is not None for point in points)
     candidate = asyncio.run(
-        provider.route(
-            [point for point in points if point is not None], template.constraints
-        )
+        provider.route([point for point in points if point is not None], template.constraints)
     )
     database = tmp_path / "ridebuilder.sqlite3"
 

@@ -32,6 +32,7 @@ class RideTemplateLoader:
 
         if not isinstance(raw_data, dict):
             raise ConfigurationError("ride template root must be an object")
+        self._resolve_corridor_paths(raw_data, path)
         try:
             return RideTemplate.model_validate(raw_data)
         except ValidationError as exc:
@@ -42,3 +43,18 @@ class RideTemplateLoader:
         if suffix == ".json":
             return json.loads(raw_text)
         return yaml.safe_load(raw_text)
+
+    @staticmethod
+    def _resolve_corridor_paths(raw_data: dict[str, Any], template_path: Path) -> None:
+        corridors = raw_data.get("corridors")
+        if not isinstance(corridors, dict):
+            return
+        for value in corridors.values():
+            if not isinstance(value, dict):
+                continue
+            geometry_file = value.get("geometry_file")
+            if not isinstance(geometry_file, str):
+                continue
+            geometry_path = Path(geometry_file)
+            if not geometry_path.is_absolute():
+                value["geometry_file"] = str((template_path.parent / geometry_path).resolve())

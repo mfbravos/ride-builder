@@ -10,6 +10,7 @@ import httpx
 from ridebuilder.geocoding import GeocodingResult
 from ridebuilder.models import (
     Coordinate,
+    PathDetailSpan,
     RouteConstraints,
     RouteGeometry,
     RouteMetrics,
@@ -67,6 +68,8 @@ class GraphHopperProvider(BaseRoutingProvider):
             avoid_stairs=self._enable_custom_model,
             avoid_ferries=self._enable_custom_model,
             elevation_gain=True,
+            bike_path_metrics=True,
+            surface_metrics=True,
         )
 
     async def geocode(self, query: str, *, limit: int = 5) -> list[GeocodingResult]:
@@ -103,6 +106,13 @@ class GraphHopperProvider(BaseRoutingProvider):
             "calc_points": True,
             "points_encoded": False,
             "elevation": True,
+            "details": [
+                "road_class",
+                "surface",
+                "road_environment",
+                "bike_network",
+                "street_name",
+            ],
         }
         custom_model = self._custom_model(constraints) if self._enable_custom_model else {}
         if custom_model:
@@ -196,13 +206,18 @@ class GraphHopperProvider(BaseRoutingProvider):
                 raise TypeError
             geometry = RouteGeometry(
                 points=[
-                    Coordinate(latitude=float(item[1]), longitude=float(item[0]))
+                    Coordinate(
+                        latitude=float(item[1]),
+                        longitude=float(item[0]),
+                        elevation_meters=(float(item[2]) if len(item) >= 3 else None),
+                    )
                     for item in points
                     if isinstance(item, list) and len(item) >= 2
                 ]
             )
             instructions = path.get("instructions")
             turn_count = max(len(instructions) - 2, 0) if isinstance(instructions, list) else None
+            path_details = _path_details(path.get("details"), len(geometry.points))
             return RouteStage(
                 from_poi_id="start",
                 to_poi_id="end",
@@ -213,6 +228,7 @@ class GraphHopperProvider(BaseRoutingProvider):
                     estimated_duration_seconds=float(path["time"]) / 1000,
                     turn_count=turn_count,
                 ),
+                path_details=path_details,
             )
         except NoRouteError:
             raise
@@ -239,3 +255,40 @@ def _object(value: object) -> dict[str, Any]:
 
 def _optional_float(value: object) -> float | None:
     return float(value) if isinstance(value, int | float) else None
+
+
+def _path_details(value: object, point_count: int) -> dict[str, list[PathDetailSpan]]:
+    if value is None:
+        return {}
+    root = _object(value)
+    parsed: dict[str, list[PathDetailSpan]] = {}
+    for name in ("road_class", "surface", "road_environment", "bike_network", "street_name"):
+        raw_spans = root.get(name)
+        if raw_spans is None:
+            continue
+        if not isinstance(raw_spans, list):
+            raise TypeError
+        spans: list[PathDetailSpan] = []
+        for raw_span in raw_spans:
+            if not isinstance(raw_span, list) or len(raw_span) != 3:
+                raise TypeError
+            start, end, detail = raw_span
+            if (
+                not isinstance(start, int)
+                or not isinstance(end, int)
+                or isinstance(detail, bool)
+                or (detail is not None and not isinstance(detail, str | int | float))
+                or start < 0
+                or end <= start
+                or end > point_count
+            ):
+                raise ValueError
+            spans.append(
+                PathDetailSpan(
+                    start_index=start,
+                    end_index=end,
+                    value="missing" if detail is None or str(detail).strip() == "" else str(detail),
+                )
+            )
+        parsed[name] = spans
+    return parsed

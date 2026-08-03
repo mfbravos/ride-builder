@@ -32,6 +32,23 @@ send flexible-mode custom models. Applications with paid standard or custom prof
 a complete `profile_map` and `enable_custom_model=True` when constructing the adapter
 programmatically.
 
+## Quality-aware live comparison
+
+For a checked-in fixed itinerary, archive the old normalized winner and pass it explicitly:
+
+```bash
+ridebuilder build ride.yaml pois.yaml \
+  --provider graphhopper \
+  --output output/quality \
+  --database rides.sqlite3 \
+  --baseline output/baseline_distance_optimized/winner.json
+```
+
+Review `comparison.md`, `route_decisions.md`, `baseline_comparison.md`, and
+`comparison.html` together. A target-range match is not sufficient by itself: repeated roads,
+unexplained loops, U-turns, disconnected geometry, fixed order, and return-to-start must also be
+checked. Corridor geometry must retain its cited source; do not hand-draw missing links.
+
 ## Release gate
 
 Run the same checks as CI:

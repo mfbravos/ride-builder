@@ -7,6 +7,22 @@ diversification, modular scoring, human reports, interactive maps, typed provide
 multi-format POI imports and route exports, durable SQLite run/cache storage, and a complete
 build CLI.
 
+## Private local web app
+
+The easiest way to use the project is the localhost-only web interface. It reads an existing
+`.env.local`, keeps provider credentials on the server side, and never binds to the public
+network:
+
+```bash
+source .venv/bin/activate
+ridebuilder web
+```
+
+Open <http://127.0.0.1:8765> if the browser does not open automatically. The page provides a
+guided start/stops form, a checked-in Bakersfield preset, build status, an embedded interactive
+map, and GPX/JSON/GeoJSON/CSV downloads. Press `Ctrl+C` in the terminal to stop it. Use
+`ridebuilder web --no-open --port 9000` to choose a different local port.
+
 ## Requirements
 
 - Python 3.12+
@@ -66,8 +82,24 @@ from ridebuilder.exporters import GPXExporter
 GPXExporter().export(candidate, Path("ride.gpx"))
 ```
 
-The GPX contains one track segment per route stage plus provider and route-metric extensions.
-Adapter tests use mocked HTTP transports; they do not consume provider quota.
+The default `universal` GPX contains named Start/Finish and POI waypoints plus the complete
+routed geometry in one continuous, deduplicated track segment. It deliberately omits the GPX
+route element because cycling sites can connect sparse route points with diagonal straight
+lines. Provider/route-metric extensions remain namespaced, and point elevations are preserved
+when the routing provider supplies them. No timestamps are fabricated.
+
+Compatibility profiles can be selected without another provider request:
+
+```bash
+ridebuilder export winner.json --format gpx --profile ride_with_gps
+ridebuilder export-route winner.json staged.gpx --profile staged
+ridebuilder export-route winner.json advanced.gpx --profile advanced_route
+```
+
+`universal`, `ride_with_gps`, and `komoot` all use one merged track and no route element.
+`staged` keeps one track segment per stage for analysis. `advanced_route` includes a route
+element, but populates it with the full routed geometry and runs sparse-route validation first.
+Adapter tests use mocked HTTP transports and do not consume provider quota.
 
 ## Phase 3 API
 
@@ -85,8 +117,10 @@ candidates = await generator.generate(template, pois)
 ```
 
 `CompositeRouteScorer` exposes the complete weighted component breakdown when scoring a route
-directly. Strategies currently cover target distance, bike paths, surface, climbing, road
-variety, and stage balance; metrics a provider does not supply are omitted rather than guessed.
+directly. Strategies cover provider road quality, bicycle infrastructure, corridor continuity,
+navigation simplicity, the soft distance range, stage balance, route coherence, repeated roads,
+artificial detours, and climbing. Distance is not allowed to hide weak route quality in the
+breakdown.
 
 Create comparison outputs with:
 
@@ -100,9 +134,60 @@ report = MarkdownReportGenerator().render(template, candidates)
 FoliumMapGenerator().render(template, candidates, pois, Path("candidates.html"))
 ```
 
-The map uses toggleable candidate layers, route-stage tooltips, fitted bounds, and escaped POI
-markers. Folium is kept in the `phase3` extra so routing-only installations do not pull in its
+The map uses toggleable candidates, distinct stage colors, numbered POI markers, preferred
+corridor overlays, highlighted major/repeated/suspicious segments, and a quality summary panel.
+Folium is kept in the `phase3` extra so routing-only installations do not pull in its
 visualization stack.
+
+## Quality-aware fixed routes
+
+Fixed-order rides can declare verified LineString or MultiLineString corridors and restrict each
+stage preference to selected candidate strategies. Multi-segment corridors preserve their real
+sections and use the routing provider only to connect gaps; no straight-line geometry is emitted.
+Five named strategies (`balanced`, `bike_infrastructure`, `scenic`, `low_stress`, and
+`distance_target`) can therefore compare direct stages against meaningful corridor alternatives
+without changing stop order.
+
+The quality analyzer distinguishes evidence sources:
+
+- GraphHopper `road_class`, `surface`, `road_environment`, and `bike_network` path details are
+  provider-reported when present.
+- Bicycle infrastructure from configured corridors is counted only where the routed geometry
+  overlaps externally verified bikeway geometry.
+- Detour ratio, net progress, repeated edges, U-turns, parallel returns, sharp turns, and loop
+  shapes are geometry-derived inferences and are labeled as such.
+- Protected-lane status, posted speed, and scenic value are not claimed unless a configured
+  source explicitly verifies them. Missing classifications remain unavailable.
+
+Endpoint access patterns and deliberate corridor circuits remain visible as documented flags,
+but are not counted as artificial mileage. Unexplained loops and returns still reduce route
+coherence and can trigger configurable warnings or rejection.
+
+Short leave-and-rejoin diversions are evaluated as explicit navigation decisions. By default, a
+section under 0.5 miles that leaves a named road or inferred corridor, adds at least two turns,
+and rejoins it within 0.75 miles is penalized unless it gains a bicycle facility, overlaps a
+verified corridor, bypasses a reported hazard, materially lowers estimated traffic stress, or is
+necessary within 0.25 miles of a destination. Missing crossing or hazard evidence is reported as
+unavailable rather than invented. Configure the behavior in ride YAML:
+
+```yaml
+route_simplicity:
+  minimum_useful_diversion_miles: 0.5
+  short_diversion_turn_limit: 2
+  same_corridor_return_distance_miles: 0.75
+route_flow:
+  reward_same_corridor_per_mile: 1.5
+  penalty_turns_within_0_2_miles: -2
+  penalty_same_road_rejoin: -5
+  penalty_zigzag: -6
+  reward_continuous_bike_path: 3
+destination_access:
+  exemption_radius_miles: 0.25
+```
+
+Decision reports list turn density, nearby-turn clusters, corridor continuity, navigation
+simplicity, and a review for every detected short diversion. The comparison map places
+low-value diversions in a red winner-only layer and retained safety/access diversions in green.
 
 ## Phase 4 formats and CLI
 
@@ -125,8 +210,24 @@ CLI without API keys or provider calls:
 
 ```bash
 ridebuilder export-route winner.json winner.gpx
+ridebuilder export winner.json --format gpx --profile ride_with_gps
 ridebuilder report ride.yaml winner.json alternate.json --output comparison.md
 ridebuilder map ride.yaml pois.csv winner.json alternate.json --output comparison.html
+```
+
+Ride templates may make the default explicit and override named profiles:
+
+```yaml
+gpx:
+  compatibility_mode: universal
+  include_waypoints: true
+  merge_track_segments: true
+  include_route_element: false
+gpx_profiles:
+  staged:
+    include_waypoints: true
+    merge_track_segments: false
+    include_route_element: false
 ```
 
 Three complete, illustrative Portland adventures live under [`examples/`](examples). Business
@@ -147,6 +248,10 @@ ridebuilder build \
   --output output/coffee \
   --database rides.sqlite3
 ```
+
+Pass `--baseline path/to/winner.json` to generate `baseline_comparison.md`. Every build also
+writes `route_decisions.md`, the five ranked normalized candidates, an interactive comparison
+map, and the winner in GPX, JSON, GeoJSON, and CSV.
 
 Use `ORS_API_KEY` (or `OPENROUTESERVICE_API_KEY`) with `--provider openrouteservice`.
 Valhalla can run without a key; pass `--nominatim-user-agent 'your-app/contact'` only when POIs

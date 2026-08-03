@@ -112,6 +112,12 @@ def aggregate_metrics(metrics: list[RouteMetrics]) -> RouteMetrics:
         repeated_roads_percent=_weighted_when_complete(
             metrics, distances, "repeated_roads_percent"
         ),
+        residential_percent=_weighted_when_complete(metrics, distances, "residential_percent"),
+        major_road_percent=_weighted_when_complete(metrics, distances, "major_road_percent"),
+        paved_percent=_weighted_when_complete(metrics, distances, "paved_percent"),
+        metadata_coverage_percent=_weighted_when_complete(
+            metrics, distances, "metadata_coverage_percent"
+        ),
         turn_count=_sum_int_when_complete(metrics, "turn_count"),
     )
 

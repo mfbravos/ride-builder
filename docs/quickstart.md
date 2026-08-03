@@ -26,12 +26,8 @@ from ridebuilder.routing import OpenRouteServiceProvider
 
 
 async def build() -> None:
-    template = RideTemplateLoader().load(
-        Path("examples/rides/portland_coffee_roulette.yaml")
-    )
-    pois = FilePOIImporter().import_pois(
-        Path("examples/pois/portland_coffee.csv")
-    )
+    template = RideTemplateLoader().load(Path("examples/rides/portland_coffee_roulette.yaml"))
+    pois = FilePOIImporter().import_pois(Path("examples/pois/portland_coffee.csv"))
 
     async with OpenRouteServiceProvider(os.environ["ORS_API_KEY"]) as provider:
         candidates = await DiversifiedCandidateGenerator(provider).generate(template, pois)
@@ -62,6 +58,7 @@ The JSON export is the durable handoff into offline commands:
 
 ```bash
 ridebuilder export-route output/winner.json output/winner.gpx
+ridebuilder export output/winner.json --format gpx --profile ride_with_gps
 ridebuilder report \
   examples/rides/portland_coffee_roulette.yaml \
   output/winner.json output/alternate.json \

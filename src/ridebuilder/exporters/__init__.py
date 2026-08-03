@@ -2,7 +2,7 @@
 
 from ridebuilder.exporters.base import RouteExporter
 from ridebuilder.exporters.errors import ExportError
-from ridebuilder.exporters.gpx import GPXExporter
+from ridebuilder.exporters.gpx import GPXExporter, SparseGPXRouteError, validate_route_density
 from ridebuilder.exporters.structured import (
     CSVRouteExporter,
     GeoJSONRouteExporter,
@@ -18,4 +18,6 @@ __all__ = [
     "JSONRouteExporter",
     "RouteExporter",
     "RouteFileExporter",
+    "SparseGPXRouteError",
+    "validate_route_density",
 ]

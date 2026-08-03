@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Adventure Ride Builder</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/" aria-label="Adventure Ride Builder home">
+      <span class="brand-mark" aria-hidden="true">↗</span>
+      <span>Adventure Ride Builder</span>
+    </a>
+    <span class="private-badge"><span class="status-dot"></span> Private · this computer only</span>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div>
+        <p class="eyebrow">Plan the stops. Enjoy the miles.</p>
+        <h1>Turn a list of destinations into a ride worth taking.</h1>
+        <p class="hero-copy">Add your start, arrange the stops, and build a bicycle route you can inspect and export to your navigation app.</p>
+      </div>
+      <aside class="current-card" id="current-card" hidden>
+        <span class="current-icon" aria-hidden="true">✓</span>
+        <div>
+          <strong>Your Bakersfield route is ready</strong>
+          <span>56.95 miles · 7 stages</span>
+        </div>
+        <a class="button secondary compact" href="/current/comparison.html">View map</a>
+      </aside>
+    </section>
+
+    <div class="layout">
+      <form id="ride-form" class="builder-card">
+        <div class="card-heading">
+          <div>
+            <p class="step-label">New ride</p>
+            <h2>Where are we riding?</h2>
+          </div>
+          <button class="text-button" type="button" id="load-preset">Load Bakersfield ride</button>
+        </div>
+
+        <div id="provider-warning" class="alert warning" hidden>
+          GraphHopper is not configured. Add <code>GRAPHHOPPER_API_KEY</code> to <code>.env.local</code>, then restart this page.
+        </div>
+
+        <div class="field-grid two">
+          <label>
+            <span>Ride name</span>
+            <input id="ride-name" name="name" value="My Adventure Ride" maxlength="120" required>
+          </label>
+          <label>
+            <span>Route shape</span>
+            <select id="route-shape" name="shape">
+              <option value="loop">Return to the start</option>
+              <option value="open">Finish at the last stop</option>
+            </select>
+          </label>
+        </div>
+
+        <fieldset>
+          <legend><span class="number">1</span> Start and finish</legend>
+          <div class="field-grid two-one">
+            <label>
+              <span>Place name</span>
+              <input id="start-name" value="Start / Finish" maxlength="120" required>
+            </label>
+            <label>
+              <span>Street address</span>
+              <input id="start-address" placeholder="7400 Quailwood Dr, Bakersfield, CA" maxlength="300" required autocomplete="street-address">
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <div class="legend-row">
+            <legend><span class="number">2</span> Stops, in riding order</legend>
+            <button class="text-button" type="button" id="add-stop">+ Add stop</button>
+          </div>
+          <div id="stop-list" class="stop-list"></div>
+          <p class="field-hint">Use the arrow buttons to change the order, or let the builder optimize it below.</p>
+        </fieldset>
+
+        <fieldset>
+          <legend><span class="number">3</span> Ride preferences</legend>
+          <div class="preference-grid">
+            <label class="range-field">
+              <span>Preferred distance <output id="target-output">40 miles</output></span>
+              <input id="target-miles" type="range" min="3" max="150" step="1" value="40">
+              <span class="range-scale"><span>3 mi</span><span>150 mi</span></span>
+              <small class="range-note">Used to assess the result; your stops determine the routed distance.</small>
+            </label>
+            <label class="toggle-field">
+              <input id="optimize-order" type="checkbox">
+              <span class="toggle" aria-hidden="true"></span>
+              <span><strong>Optimize stop order</strong><small>May rearrange your destinations</small></span>
+            </label>
+          </div>
+        </fieldset>
+
+        <input id="preset-id" type="hidden">
+        <div class="form-actions">
+          <p><span class="status-dot"></span> GraphHopper bicycle routing</p>
+          <button class="button primary" id="build-button" type="submit">Build my ride <span aria-hidden="true">→</span></button>
+        </div>
+      </form>
+
+      <aside class="side-panel">
+        <section class="tips-card">
+          <p class="step-label">Good to know</p>
+          <h2>Before you build</h2>
+          <ul>
+            <li><span>1</span>Specific street addresses geocode more reliably.</li>
+            <li><span>2</span>Stop order strongly affects the route distance.</li>
+            <li><span>3</span>Always inspect busy-road warnings before riding.</li>
+          </ul>
+        </section>
+        <section class="privacy-card">
+          <span aria-hidden="true">⌂</span>
+          <div><strong>Runs locally</strong><p>Your form stays on this computer. Addresses are sent only to the selected routing provider.</p></div>
+        </section>
+      </aside>
+    </div>
+
+    <section id="progress" class="progress-card" hidden aria-live="polite">
+      <div class="spinner" aria-hidden="true"></div>
+      <div><p class="step-label">Building your ride</p><h2 id="progress-message">Preparing route</h2><p>This can take a few minutes while routes are compared. You can leave this tab open.</p></div>
+    </section>
+
+    <section id="results" class="results" hidden>
+      <div class="results-heading">
+        <div><p class="eyebrow">Ride ready</p><h2 id="result-name">Your adventure</h2></div>
+        <div class="download-actions" id="downloads"></div>
+      </div>
+      <div class="metric-grid">
+        <article><span>Distance</span><strong id="metric-distance">—</strong></article>
+        <article><span>Route score</span><strong id="metric-score">—</strong></article>
+        <article><span>Bike infrastructure</span><strong id="metric-bike">—</strong></article>
+        <article><span>Major roads</span><strong id="metric-major">—</strong></article>
+      </div>
+      <div class="map-shell"><iframe id="result-map" title="Interactive bicycle route map"></iframe></div>
+    </section>
+
+    <section id="error-card" class="alert error error-card" hidden aria-live="assertive">
+      <strong>We couldn’t build that ride.</strong><p id="error-message"></p>
+    </section>
+  </main>
+
+  <template id="stop-template">
+    <div class="stop-row">
+      <span class="drag-handle" aria-hidden="true">⋮⋮</span>
+      <span class="stop-number"></span>
+      <label><span>Stop name</span><input class="stop-name" maxlength="120" required></label>
+      <label><span>Street address</span><input class="stop-address" maxlength="300" required autocomplete="street-address"></label>
+      <div class="row-actions">
+        <button type="button" class="icon-button move-up" title="Move stop up" aria-label="Move stop up">↑</button>
+        <button type="button" class="icon-button move-down" title="Move stop down" aria-label="Move stop down">↓</button>
+        <button type="button" class="icon-button remove-stop" title="Remove stop" aria-label="Remove stop">×</button>
+      </div>
+    </div>
+  </template>
+  <script src="/assets/app.js" defer></script>
+</body>
+</html>

@@ -195,6 +195,8 @@ def _route_key(
 ) -> str:
     return _cache_key(
         {
+            # Schema 4 includes elevation and street-name path details.
+            "schema": 4,
             "operation": operation,
             "points": [point.model_dump(mode="json") for point in points],
             "constraints": constraints.model_dump(mode="json"),
@@ -208,9 +210,7 @@ def _cache_key(value: object) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def _candidate_id(
-    provider: str, points: list[Coordinate], profile: RoutingProfile
-) -> str:
+def _candidate_id(provider: str, points: list[Coordinate], profile: RoutingProfile) -> str:
     source = "|".join(
         [provider, profile.value]
         + [f"{point.latitude:.7f},{point.longitude:.7f}" for point in points]

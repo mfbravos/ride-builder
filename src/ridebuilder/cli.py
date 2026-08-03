@@ -18,9 +18,14 @@ from ridebuilder.exporters.common import atomic_write_text
 from ridebuilder.geocoding import NominatimGeocoder
 from ridebuilder.importers import FilePOIImporter, POIImportError
 from ridebuilder.maps import FoliumMapGenerator, MapRenderError
-from ridebuilder.models import POI, RideTemplate, RouteCandidate
+from ridebuilder.models import POI, GPXProfile, RideTemplate, RouteCandidate
 from ridebuilder.providers import ProviderError
-from ridebuilder.reporting import MarkdownReportGenerator
+from ridebuilder.quality import analyze_candidate
+from ridebuilder.reporting import (
+    BaselineComparisonReportGenerator,
+    MarkdownReportGenerator,
+    RouteDecisionReportGenerator,
+)
 from ridebuilder.routing import (
     AsyncRateLimiter,
     CachedRoutingProvider,
@@ -29,6 +34,7 @@ from ridebuilder.routing import (
     RoutingProvider,
     ValhallaProvider,
 )
+from ridebuilder.scoring import CompositeRouteScorer
 from ridebuilder.storage import SQLiteStore
 
 
@@ -52,6 +58,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export_route.add_argument("route", type=Path, help="normalized RouteCandidate JSON")
     export_route.add_argument("destination", type=Path, help=".gpx, .geojson, .csv, or .json")
+    export_route.add_argument(
+        "--profile",
+        choices=tuple(profile.value for profile in GPXProfile),
+        default=GPXProfile.UNIVERSAL.value,
+        help="GPX compatibility profile (ignored for non-GPX destinations)",
+    )
+
+    export = subcommands.add_parser(
+        "export", help="export a normalized route artifact using an explicit format"
+    )
+    export.add_argument("route", type=Path, help="normalized RouteCandidate JSON")
+    export.add_argument("--format", required=True, choices=("gpx", "geojson", "csv", "json"))
+    export.add_argument(
+        "--profile",
+        choices=tuple(profile.value for profile in GPXProfile),
+        default=GPXProfile.UNIVERSAL.value,
+        help="GPX compatibility profile (ignored for other formats)",
+    )
+    export.add_argument("--output", "-o", type=Path)
 
     report = subcommands.add_parser("report", help="compare normalized route JSON artifacts")
     report.add_argument("ride", type=Path)
@@ -77,6 +102,11 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--output", "-o", type=Path, required=True)
     build.add_argument("--database", type=Path, default=Path(".ridebuilder.sqlite3"))
     build.add_argument(
+        "--baseline",
+        type=Path,
+        help="archived normalized winner JSON to compare with the new quality-aware winner",
+    )
+    build.add_argument(
         "--api-key-env",
         help="environment variable containing the provider key (never pass a key directly)",
     )
@@ -91,6 +121,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="maximum provider operations per second",
     )
     build.add_argument("--no-map", action="store_true", help="skip interactive HTML map")
+
+    web = subcommands.add_parser("web", help="launch the private localhost web interface")
+    web.add_argument("--port", type=int, default=8765)
+    web.add_argument("--output", type=Path, default=Path("output/web"))
+    web.add_argument("--database", type=Path, default=Path("rides.sqlite3"))
+    web.add_argument("--env-file", type=Path, default=Path(".env.local"))
+    web.add_argument("--no-open", action="store_true", help="do not open a browser automatically")
     return parser
 
 
@@ -109,8 +146,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "export-route":
             candidate = _load_candidate(args.route)
-            destination = RouteFileExporter().export(candidate, args.destination)
+            destination = RouteFileExporter(gpx_profile=args.profile).export(
+                candidate, args.destination
+            )
             print(f"Exported route: {destination}")
+            return 0
+        if args.command == "export":
+            candidate = _load_candidate(args.route)
+            destination = args.output or _default_export_destination(args.route, args.format)
+            exported = RouteFileExporter(gpx_profile=args.profile).export(candidate, destination)
+            print(f"Exported route: {exported}")
             return 0
         if args.command == "report":
             template = RideTemplateLoader().load(args.ride)
@@ -138,6 +183,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(
                 f"Built {result.candidate_count} candidates with {result.provider}; "
                 f"run {result.run_id}; artifacts: {result.output}"
+            )
+            return 0
+        if args.command == "web":
+            from ridebuilder.webapp import serve
+
+            serve(
+                Path.cwd(),
+                port=args.port,
+                output=args.output,
+                database=args.database,
+                env_file=args.env_file,
+                open_browser=not args.no_open,
             )
             return 0
     except (
@@ -192,11 +249,24 @@ async def _run_build(
         run = store.create_run(template, provider.name)
         try:
             candidates = await DiversifiedCandidateGenerator(provider).generate(template, pois)
+            baseline: RouteCandidate | None = None
+            if args.baseline is not None:
+                baseline = analyze_candidate(
+                    _load_candidate(args.baseline), template, enforce=False
+                )
+                baseline_score = CompositeRouteScorer().score(baseline, template)
+                baseline = baseline.model_copy(
+                    update={
+                        "score": baseline_score.overall,
+                        "score_components": baseline_score.components,
+                    }
+                )
             artifacts = _write_build_artifacts(
                 args.output,
                 template,
                 pois,
                 candidates,
+                baseline=baseline,
                 include_map=not args.no_map,
             )
             for kind, path in artifacts:
@@ -225,10 +295,14 @@ def _write_build_artifacts(
     pois: list[POI],
     candidates: list[RouteCandidate],
     *,
+    baseline: RouteCandidate | None,
     include_map: bool,
 ) -> list[tuple[str, Path]]:
     output = output.resolve()
-    exporter = RouteFileExporter()
+    exporter = RouteFileExporter(
+        gpx_options=template.gpx,
+        gpx_profiles=template.gpx_profiles,
+    )
     artifacts: list[tuple[str, Path]] = []
     for rank, candidate in enumerate(candidates, start=1):
         path = exporter.export(candidate, output / "candidates" / f"{rank:02d}-{candidate.id}.json")
@@ -240,10 +314,19 @@ def _write_build_artifacts(
         artifacts.append((f"winner-{suffix.removeprefix('.')}", path))
 
     report = MarkdownReportGenerator().render(template, candidates)
-    report_path = atomic_write_text(
-        output / "comparison.md", report, format_name="Markdown"
-    )
+    report_path = atomic_write_text(output / "comparison.md", report, format_name="Markdown")
     artifacts.append(("comparison-markdown", report_path))
+    decisions = RouteDecisionReportGenerator().render(template, candidates, pois)
+    decisions_path = atomic_write_text(
+        output / "route_decisions.md", decisions, format_name="Markdown"
+    )
+    artifacts.append(("route-decisions", decisions_path))
+    if baseline is not None:
+        baseline_report = BaselineComparisonReportGenerator().render(template, baseline, winner)
+        baseline_path = atomic_write_text(
+            output / "baseline_comparison.md", baseline_report, format_name="Markdown"
+        )
+        artifacts.append(("baseline-comparison", baseline_path))
     if include_map:
         map_path = FoliumMapGenerator().render(
             template, candidates, pois, output / "comparison.html"
@@ -268,9 +351,7 @@ def _write_manifest(
         "database": str(database.resolve()),
         "winner_id": candidates[0].id,
         "candidate_ids": [candidate.id for candidate in candidates],
-        "artifacts": [
-            {"kind": kind, "path": str(path.resolve())} for kind, path in artifacts
-        ],
+        "artifacts": [{"kind": kind, "path": str(path.resolve())} for kind, path in artifacts],
     }
     content = json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
     return atomic_write_text(output.resolve() / "manifest.json", content, format_name="JSON")
@@ -320,6 +401,13 @@ def _positive_float(value: str) -> float:
     if parsed <= 0:
         raise argparse.ArgumentTypeError("must be positive")
     return parsed
+
+
+def _default_export_destination(source: Path, format_name: str) -> Path:
+    suffix = f".{format_name}"
+    if source.suffix.lower() == suffix:
+        return source.with_name(f"{source.stem}-export{suffix}")
+    return source.with_suffix(suffix)
 
 
 if __name__ == "__main__":

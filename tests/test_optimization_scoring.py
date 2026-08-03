@@ -90,12 +90,13 @@ def test_composite_scorer_uses_available_metrics_and_rewards_target_fit() -> Non
     off_target = scorer.score(_candidate(45_000), template)
 
     assert exact.overall > off_target.overall
-    assert exact.components[0].name == "target_distance"
-    assert exact.components[0].value == pytest.approx(100)
+    target = next(
+        component for component in exact.components if component.name == "target_distance"
+    )
+    assert target.value == pytest.approx(100)
     assert {component.name for component in exact.components} == {
         "target_distance",
         "bike_paths",
-        "surface",
         "climbing",
         "road_variety",
         "stage_balance",

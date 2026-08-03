@@ -37,8 +37,10 @@ adapters through dependency injection.
 | `routing` | Provider-neutral routing boundary | protocol, shared orchestration, GraphHopper, openrouteservice, and Valhalla adapters |
 | `route_builder` | Assemble a route from an ordered adventure | protocol and geocoded/optimized builder |
 | `optimization` | Choose or order stops | protocol and nearest-neighbor/2-opt implementation |
-| `scoring` | Modular route-quality evaluation | score models and weighted strategy composition |
+| `scoring` | Modular route-quality evaluation | segment metadata and weighted route strategy composition |
 | `candidates` | Generate multiple alternatives | fixed/automatic selection and deterministic diversification |
+| `quality` | Derive and classify route geometry quality | repetition, turns, loopbacks, coherence, and validation |
+| `corridors` | Load externally verified shaping geometry | ordered LineString/MultiLineString selection |
 | `importers` | Read POI collections | strict YAML, JSON, CSV, and GeoJSON dispatch |
 | `exporters` | Write machine-readable route artifacts | GPX, JSON, GeoJSON, and CSV dispatch |
 | `reporting` | Compare candidates for people | protocol and ranked Markdown report |
@@ -101,9 +103,14 @@ request URLs or credentials. No adapter fabricates a route after failure.
 
 ### GPX is generated from normalized geometry
 
-The GPX exporter writes GPX 1.1 with one track segment per route stage. A namespaced extension
-records the provider, aggregate metrics, and stage POI IDs. Writes use a same-directory temporary
-file and atomic replacement so a partial export does not replace an existing artifact.
+The GPX exporter writes GPX 1.1 using a compatibility profile. Universal navigation exports use
+named waypoints and one continuous track segment, remove consecutive stage-boundary duplicates,
+and omit the route element. The staged analysis profile retains one track segment per route
+stage. The advanced-route profile uses dense routed geometry for both track and route elements;
+sparse route validation rejects waypoint-only routes, low route-to-track point density, and
+large route-point gaps that would produce straight diagonal lines. A namespaced extension
+records the profile, provider, aggregate metrics, and stage POI IDs. Writes use a same-directory
+temporary file and atomic replacement so a partial export does not replace an existing artifact.
 
 ### Optimization is deterministic and explainable
 
@@ -127,6 +134,15 @@ Scoring strategies return components only when their required provider metric an
 preference exist. The weighted mean therefore compares available evidence without treating
 unknown bike-path, gravel, climbing, or repetition values as zero. Distance fit is always
 available and anchors every score.
+
+Configured corridor overlap is the sole exception to provider-only bicycle-infrastructure
+classification: it is accepted only from an explicitly sourced GeoJSON corridor. Geometry-based
+loop, turn, parallel-return, repetition, and zigzag metrics are inferences, kept separate from
+reported road metadata. GraphHopper street-name path details provide exact corridor identity;
+road-class identity is clearly labeled as inferred when names are unavailable. Short
+leave-and-rejoin sections are penalized only when navigation cost outweighs measured bicycle,
+safety, corridor, stress, or destination-access benefit. Documented endpoint access and verified
+corridor circuits remain visible in artifacts but do not count as artificial mileage.
 
 ### Human outputs consume normalized candidates
 

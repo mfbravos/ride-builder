@@ -1,3 +1,4 @@
+import xml.etree.ElementTree as ET
 from itertools import pairwise
 from pathlib import Path
 
@@ -102,6 +103,32 @@ def test_artifact_cli_exports_reports_and_maps(tmp_path: Path, capsys: object) -
     assert "Wrote map" in captured.out
 
 
+def test_export_command_accepts_navigation_app_gpx_profile(tmp_path: Path, capsys: object) -> None:
+    route = tmp_path / "winner.json"
+    destination = tmp_path / "ride-with-gps.gpx"
+    _write_candidate(route)
+
+    result = main(
+        [
+            "export",
+            str(route),
+            "--format",
+            "gpx",
+            "--profile",
+            "ride_with_gps",
+            "--output",
+            str(destination),
+        ]
+    )
+
+    assert result == 0
+    root = ET.parse(destination).getroot()
+    namespace = {"gpx": "http://www.topografix.com/GPX/1/1"}
+    assert root.find("gpx:rte", namespace) is None
+    assert len(root.findall("gpx:trk/gpx:trkseg", namespace)) == 1
+    assert "Exported route" in capsys.readouterr().out
+
+
 class _BuildProvider:
     def __init__(self) -> None:
         self.calls = 0
@@ -196,6 +223,7 @@ def test_build_command_persists_and_exports_complete_run(
         assert len(runs) == 1
         assert runs[0].status is RunStatus.COMPLETE
         assert len(store.load_candidates(runs[0].id)) == 3
-        assert len(store.list_artifacts(runs[0].id)) == 9
+        assert len(store.list_artifacts(runs[0].id)) == 10
+        assert (output / "route_decisions.md").exists()
     captured = capsys.readouterr()
     assert "Built 3 candidates with offline-build" in captured.out

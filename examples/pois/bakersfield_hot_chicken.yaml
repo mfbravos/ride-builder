@@ -1,0 +1,69 @@
+pois:
+  - id: quailwood-park
+    name: Quailwood Park
+    address: 7400 Quailwood Dr, Bakersfield, CA 93309
+    latitude: 35.3568585
+    longitude: -119.0855084
+    category: start
+    tags: [park, start, finish]
+    source: GraphHopper geocoder
+
+  - id: houston-tx-hot-chicken
+    name: Houston TX Hot Chicken
+    address: 3925 Rosedale Hwy, Suite B, Bakersfield, CA 93308
+    latitude: 35.3832094
+    longitude: -119.0512181
+    category: hot-chicken
+    tags: [restaurant, hot-chicken]
+    estimated_stop_minutes: 15
+    source: U.S. Census geocoder
+
+  - id: angry-chickz
+    name: Angry Chickz
+    address: 2765 Calloway Dr, Suite 100, Bakersfield, CA 93312
+    latitude: 35.3862300
+    longitude: -119.1099822
+    category: hot-chicken
+    tags: [restaurant, hot-chicken]
+    estimated_stop_minutes: 15
+    source: U.S. Census geocoder
+
+  - id: buckys-hot-chicken
+    name: Bucky's Hot Chicken
+    address: 1517 18th St, Bakersfield, CA 93301
+    latitude: 35.3752055
+    longitude: -119.0191169
+    category: hot-chicken
+    tags: [restaurant, hot-chicken]
+    estimated_stop_minutes: 15
+    source: OpenStreetMap Nominatim
+
+  - id: stupid-wings
+    name: Stupid Wings
+    address: 2625 Mount Vernon Ave, Suite 106, Bakersfield, CA 93306
+    latitude: 35.3922725
+    longitude: -118.9673993
+    category: wings
+    tags: [restaurant, wings]
+    estimated_stop_minutes: 15
+    source: U.S. Census geocoder
+
+  - id: daves-hot-chicken
+    name: Dave's Hot Chicken
+    address: 5291 Gosford Rd, Bakersfield, CA 93313
+    latitude: 35.3067543
+    longitude: -119.0922587
+    category: hot-chicken
+    tags: [restaurant, hot-chicken]
+    estimated_stop_minutes: 15
+    source: OpenStreetMap Nominatim
+
+  - id: jollibee
+    name: Jollibee
+    address: 5520 Stockdale Hwy, Bakersfield, CA 93309
+    latitude: 35.3543289
+    longitude: -119.0626685
+    category: fried-chicken
+    tags: [restaurant, fried-chicken]
+    estimated_stop_minutes: 15
+    source: OpenStreetMap Nominatim

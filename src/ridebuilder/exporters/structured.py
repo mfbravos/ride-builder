@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+from collections.abc import Mapping
 from io import StringIO
 from pathlib import Path
 from typing import ClassVar
@@ -12,7 +13,7 @@ from ridebuilder.exporters.base import RouteExporter
 from ridebuilder.exporters.common import atomic_write_text
 from ridebuilder.exporters.errors import ExportError
 from ridebuilder.exporters.gpx import GPXExporter
-from ridebuilder.models import RouteCandidate
+from ridebuilder.models import GPXExportOptions, GPXProfile, RouteCandidate
 
 
 class JSONRouteExporter:
@@ -120,18 +121,29 @@ class CSVRouteExporter:
 class RouteFileExporter:
     """Dispatch normalized route export based on the destination suffix."""
 
-    _EXPORTERS: ClassVar[dict[str, RouteExporter]] = {
-        ".csv": CSVRouteExporter(),
-        ".geojson": GeoJSONRouteExporter(),
-        ".gpx": GPXExporter(),
-        ".json": JSONRouteExporter(),
-    }
+    def __init__(
+        self,
+        *,
+        gpx_profile: GPXProfile | str | None = None,
+        gpx_options: GPXExportOptions | None = None,
+        gpx_profiles: Mapping[GPXProfile, GPXExportOptions] | None = None,
+    ) -> None:
+        self._exporters: dict[str, RouteExporter] = {
+            ".csv": CSVRouteExporter(),
+            ".geojson": GeoJSONRouteExporter(),
+            ".gpx": GPXExporter(
+                gpx_profile,
+                options=gpx_options,
+                profiles=gpx_profiles,
+            ),
+            ".json": JSONRouteExporter(),
+        }
 
     def export(self, candidate: RouteCandidate, destination: Path) -> Path:
         destination = Path(destination)
-        exporter = self._EXPORTERS.get(destination.suffix.lower())
+        exporter = self._exporters.get(destination.suffix.lower())
         if exporter is None:
-            supported = ", ".join(sorted(self._EXPORTERS))
+            supported = ", ".join(sorted(self._exporters))
             raise ExportError(f"unsupported route export format; use {supported}")
         return exporter.export(candidate, destination)
 

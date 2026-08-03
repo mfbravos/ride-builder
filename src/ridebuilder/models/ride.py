@@ -2,9 +2,10 @@
 
 import re
 from enum import StrEnum
+from pathlib import Path
 from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ridebuilder.models.poi import StableId
 
@@ -54,6 +55,187 @@ class StopOrder(StrEnum):
     OPTIMIZED = "optimized"
 
 
+class CandidateStrategy(StrEnum):
+    """Named, explainable ways of shaping a fixed-order route."""
+
+    BALANCED = "balanced"
+    BIKE_INFRASTRUCTURE = "bike_infrastructure"
+    SCENIC = "scenic"
+    LOW_STRESS = "low_stress"
+    DISTANCE_TARGET = "distance_target"
+
+
+class GPXProfile(StrEnum):
+    """Named GPX shapes for navigation apps and stage-level analysis."""
+
+    UNIVERSAL = "universal"
+    RIDE_WITH_GPS = "ride_with_gps"
+    KOMOOT = "komoot"
+    STAGED = "staged"
+    ADVANCED_ROUTE = "advanced_route"
+
+
+class GPXExportOptions(BaseModel):
+    """Explicit controls for one GPX compatibility profile."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    compatibility_mode: GPXProfile = GPXProfile.UNIVERSAL
+    include_waypoints: bool = True
+    merge_track_segments: bool = True
+    include_route_element: bool = False
+
+
+class RouteSimplicityOptions(BaseModel):
+    """Thresholds for low-value leave-and-rejoin diversions."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    minimum_useful_diversion: Distance = Field(
+        default_factory=lambda: Distance(value=0.5, unit=DistanceUnit.MILES),
+        alias="minimum_useful_diversion_miles",
+    )
+    short_diversion_turn_limit: int = Field(default=2, ge=1)
+    same_corridor_return_distance: Distance = Field(
+        default_factory=lambda: Distance(value=0.75, unit=DistanceUnit.MILES),
+        alias="same_corridor_return_distance_miles",
+    )
+
+    @field_validator("minimum_useful_diversion", "same_corridor_return_distance", mode="before")
+    @classmethod
+    def numeric_aliases_are_miles(cls, value: Any) -> Any:
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            return {"value": float(value), "unit": DistanceUnit.MILES}
+        return value
+
+
+class RouteFlowOptions(BaseModel):
+    """Rewards and penalties used to measure predictable route flow."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    reward_same_corridor_per_mile: float = 1.5
+    penalty_turns_within_0_2_miles: float = -2
+    penalty_same_road_rejoin: float = -5
+    penalty_zigzag: float = -6
+    reward_continuous_bike_path: float = 3
+
+
+class DestinationAccessOptions(BaseModel):
+    """Necessary local maneuver exemption around ride stops."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    exemption_radius: Distance = Field(
+        default_factory=lambda: Distance(value=0.25, unit=DistanceUnit.MILES),
+        alias="exemption_radius_miles",
+    )
+
+    @field_validator("exemption_radius", mode="before")
+    @classmethod
+    def numeric_alias_is_miles(cls, value: Any) -> Any:
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            return {"value": float(value), "unit": DistanceUnit.MILES}
+        return value
+
+
+class SegmentScoringWeights(BaseModel):
+    """Configurable scores applied only to reported road metadata."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cycleway: float = 12
+    multi_use_path: float = 11
+    bicycle_boulevard: float = 10
+    residential: float = 8
+    low_speed_local: float = 7
+    protected_bike_lane: float = 9
+    bike_lane: float = 6
+    bike_network: float = 6
+    scenic: float = 5
+    paved: float = 3
+    collector: float = 1
+    ordinary: float = 0
+    major_arterial: float = -6
+    high_speed_arterial: float = -9
+    highway_frontage: float = -10
+    freeway_interchange: float = -12
+    parking_lot: float = -4
+    unpaved: float = -5
+    repeated_segment: float = -7
+    parallel_return: float = -6
+    u_turn: float = -8
+    rectangular_detour: float = -10
+    short_neighborhood_diversion: float = -8
+    same_corridor_rejoin: float = -6
+    extra_turn: float = -1.5
+    unnecessary_crossing: float = -3
+    navigation_complexity: float = -4
+
+
+class RouteScoringWeights(BaseModel):
+    """Weights for route-level score components."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    road_quality_weight: float = Field(default=0.24, ge=0)
+    bike_infrastructure_weight: float = Field(default=0.18, ge=0)
+    corridor_continuity_weight: float = Field(default=0.14, ge=0)
+    navigation_simplicity_weight: float = Field(default=0.12, ge=0)
+    route_coherence_weight: float = Field(default=0.08, ge=0)
+    distance_target_weight: float = Field(default=0.08, ge=0)
+    stage_balance_weight: float = Field(default=0.06, ge=0)
+    repeated_roads_weight: float = Field(default=0.04, ge=0)
+    artificial_detours_weight: float = Field(default=0.04, ge=0)
+    elevation_weight: float = Field(default=0.02, ge=0)
+
+    @model_validator(mode="after")
+    def at_least_one_component_is_enabled(self) -> Self:
+        if not any(value > 0 for value in self.model_dump().values()):
+            raise ValueError("at least one route scoring weight must be positive")
+        return self
+
+
+class QualityLimits(BaseModel):
+    """Configurable warning or rejection boundaries for derived quality metrics."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_repeated_road_percent: float = Field(default=8, ge=0, le=100)
+    max_u_turns: int = Field(default=2, ge=0)
+    max_rectangular_loops: int = Field(default=3, ge=0)
+    max_major_arterial_percent: float = Field(default=20, ge=0, le=100)
+    minimum_bike_friendly_percent: float = Field(default=45, ge=0, le=100)
+    warning_only_when_metadata_incomplete: bool = True
+    enforce_metric_limits: bool = False
+
+
+class CorridorDefinition(BaseModel):
+    """A named, externally verified cycling corridor geometry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
+    type: str = Field(min_length=1)
+    bonus: float = 0
+    geometry_file: Path
+    source: str = Field(min_length=1)
+
+
+class StagePreference(BaseModel):
+    """Optional preferred corridors for one fixed stage."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    from_poi_id: StableId = Field(alias="from")
+    to_poi_id: StableId = Field(alias="to")
+    preferred_corridors: list[StableId] = Field(default_factory=list)
+    candidate_strategies: list[CandidateStrategy] | None = Field(default=None, alias="strategies")
+    maximum_shaping_points: int | None = Field(default=None, ge=1, le=20)
+    distance_extension: bool = False
+    maximum_extension_ratio: float = Field(default=3.0, ge=1, le=8)
+
+
 class RouteConstraints(BaseModel):
     """Provider-neutral route preferences and hard boundaries."""
 
@@ -101,8 +283,23 @@ class RideTemplate(BaseModel):
     stop_order: StopOrder = StopOrder.FIXED
     stops: list[StableId] = Field(default_factory=list)
     minimum_stops: int | None = Field(default=None, ge=1)
-    candidate_count: int = Field(default=3, ge=2, le=20)
+    candidate_count: int = Field(default=3, ge=1, le=20)
     constraints: RouteConstraints = Field(default_factory=RouteConstraints)
+    preferred_distance_minimum: Distance | None = None
+    preferred_distance_maximum: Distance | None = None
+    scoring: SegmentScoringWeights = Field(default_factory=SegmentScoringWeights)
+    route_scoring: RouteScoringWeights = Field(default_factory=RouteScoringWeights)
+    quality_limits: QualityLimits = Field(default_factory=QualityLimits)
+    corridors: dict[StableId, CorridorDefinition] = Field(default_factory=dict)
+    stages: list[StagePreference] = Field(default_factory=list)
+    candidate_strategies: list[CandidateStrategy] = Field(
+        default_factory=lambda: list(CandidateStrategy)
+    )
+    gpx: GPXExportOptions = Field(default_factory=GPXExportOptions)
+    gpx_profiles: dict[GPXProfile, GPXExportOptions] = Field(default_factory=dict)
+    route_simplicity: RouteSimplicityOptions = Field(default_factory=RouteSimplicityOptions)
+    route_flow: RouteFlowOptions = Field(default_factory=RouteFlowOptions)
+    destination_access: DestinationAccessOptions = Field(default_factory=DestinationAccessOptions)
 
     @model_validator(mode="after")
     def selection_has_required_inputs(self) -> Self:
@@ -122,4 +319,34 @@ class RideTemplate(BaseModel):
             raise ValueError("target_distance cannot be below minimum_distance")
         if maximum and self.target_distance.kilometers > maximum.kilometers:
             raise ValueError("target_distance cannot exceed maximum_distance")
+        if (
+            self.preferred_distance_minimum
+            and self.preferred_distance_maximum
+            and self.preferred_distance_minimum.kilometers
+            > self.preferred_distance_maximum.kilometers
+        ):
+            raise ValueError("preferred distance minimum cannot exceed maximum")
+        if len(set(self.candidate_strategies)) != len(self.candidate_strategies):
+            raise ValueError("candidate_strategies must be unique")
+        stage_strategies: dict[tuple[str, str], set[CandidateStrategy]] = {}
+        for stage in self.stages:
+            pair = (stage.from_poi_id, stage.to_poi_id)
+            strategies = set(stage.candidate_strategies or CandidateStrategy)
+            overlap = stage_strategies.setdefault(pair, set()) & strategies
+            if overlap:
+                names = ", ".join(sorted(strategy.value for strategy in overlap))
+                raise ValueError(
+                    f"stage preferences overlap for {stage.from_poi_id}->{stage.to_poi_id}: {names}"
+                )
+            stage_strategies[pair].update(strategies)
+        unknown_corridors = sorted(
+            {
+                corridor_id
+                for stage in self.stages
+                for corridor_id in stage.preferred_corridors
+                if corridor_id not in self.corridors
+            }
+        )
+        if unknown_corridors:
+            raise ValueError(f"unknown preferred corridors: {', '.join(unknown_corridors)}")
         return self

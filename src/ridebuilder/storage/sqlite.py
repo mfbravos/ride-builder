@@ -238,9 +238,7 @@ class SQLiteStore:
                 )
         except sqlite3.IntegrityError as exc:
             raise ValueError(f"could not record artifact for run {run_id}") from exc
-        return ArtifactRecord(
-            run_id=run_id, kind=kind, path=normalized_path, created_at=created_at
-        )
+        return ArtifactRecord(run_id=run_id, kind=kind, path=normalized_path, created_at=created_at)
 
     def list_artifacts(self, run_id: str) -> list[ArtifactRecord]:
         rows = self._connection.execute(
@@ -276,9 +274,7 @@ class SQLiteStore:
             return None
         return cast(object, json.loads(row["value_json"]))
 
-    def set_cache(
-        self, namespace: str, key: str, value: object, *, ttl_seconds: float
-    ) -> None:
+    def set_cache(self, namespace: str, key: str, value: object, *, ttl_seconds: float) -> None:
         if not namespace or not key:
             raise ValueError("cache namespace and key must not be empty")
         if ttl_seconds <= 0:

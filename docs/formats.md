@@ -36,13 +36,27 @@ Every importer rejects empty collections and duplicate POI IDs.
 
 | Suffix | Output |
 | --- | --- |
-| `.gpx` | GPX 1.1 track; one segment per route stage, with namespaced metrics/extensions |
+| `.gpx` | GPX 1.1 named waypoints plus one merged track by default, with selectable compatibility profiles and namespaced metrics/extensions |
 | `.json` | Complete normalized `RouteCandidate`, suitable for lossless reload |
 | `.geojson` | FeatureCollection with one LineString per stage, bbox, and candidate metadata |
 | `.csv` | One row per geometry point with candidate, stage, POI, coordinate, and metric fields |
 
 All exporters write a same-directory temporary file and atomically replace the destination, so
 serialization or write failures do not leave a partially replaced artifact.
+
+### GPX compatibility profiles
+
+| Profile | Waypoints | Track segments | Route element |
+| --- | --- | --- | --- |
+| `universal` (default) | Named stops | One merged, deduplicated segment | No |
+| `ride_with_gps` | Named stops | One merged, deduplicated segment | No |
+| `komoot` | Named stops | One merged, deduplicated segment | No |
+| `staged` | Named stops | One segment per route stage | No |
+| `advanced_route` | Named stops | One merged, deduplicated segment | Dense routed geometry |
+
+The exporter never creates timestamps. Track-point elevation is included only when present in
+normalized provider geometry. Before any route element is written, validation rejects a route
+that consists only of POIs, is much sparser than the track, or has suspiciously large gaps.
 
 ## Normalized route JSON
 
