@@ -1,0 +1,20 @@
+name: Portland Park Picnic
+start: park-start
+loop: true
+target_distance: 30 km
+theme: park
+poi_selection: fixed
+stop_order: optimized
+stops:
+  - rose-garden
+  - peninsula
+  - laurelhurst
+  - sellwood
+candidate_count: 3
+constraints:
+  minimum_distance: 10 km
+  maximum_distance: 70 km
+  maximum_stage_distance: 25 km
+  prefer_bike_paths: true
+  prefer_paved: true
+  avoid_highways: true

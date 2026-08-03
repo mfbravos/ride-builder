@@ -1,0 +1,18 @@
+{
+  "name": "Portland Public Art Loop",
+  "start": "art-start",
+  "loop": true,
+  "target_distance": "20 km",
+  "theme": "public_art",
+  "poi_selection": "automatic",
+  "stop_order": "optimized",
+  "minimum_stops": 4,
+  "candidate_count": 3,
+  "constraints": {
+    "minimum_distance": "5 km",
+    "maximum_distance": "50 km",
+    "prefer_bike_paths": true,
+    "avoid_highways": true,
+    "avoid_stairs": true
+  }
+}

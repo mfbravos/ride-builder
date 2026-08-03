@@ -1,0 +1,21 @@
+name: Tour de Spicy Chicken
+start: home
+loop: true
+target_distance: 100 km
+theme: spicy_chicken
+poi_selection: fixed
+stop_order: fixed
+candidate_count: 3
+stops:
+  - houston
+  - angry
+  - buckys
+  - stupid_wings
+  - daves
+  - jollibee
+constraints:
+  minimum_distance: 90 km
+  maximum_distance: 110 km
+  prefer_bike_paths: true
+  avoid_highways: true
+  cooldown_distance: 5 km

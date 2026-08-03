@@ -1,0 +1,8 @@
+id,name,category,latitude,longitude,rating,tags,address,estimated_stop_minutes,active
+home,Waterfront Start,start,45.5231,-122.6765,5,start,Tom McCall Waterfront Park,0,true
+bean_east,Eastside Bean Works,coffee,45.5224,-122.6582,4.7,coffee;espresso,SE Belmont St,20,true
+roaster_north,North Loop Roasters,coffee,45.5451,-122.6752,4.6,coffee;roastery,N Mississippi Ave,25,true
+pastry_west,West Hills Coffee & Pastry,coffee,45.5208,-122.7041,4.5,coffee;pastry,NW 23rd Ave,25,true
+garden_cup,Garden Cup,coffee,45.5368,-122.6455,4.4,coffee;outdoor,NE Sandy Blvd,20,true
+river_cafe,Riverbank Cafe,coffee,45.5058,-122.6692,4.3,coffee;river,SE Water Ave,20,true
+quiet_mug,The Quiet Mug,coffee,45.5132,-122.6901,4.2,coffee;study,SW Barbur Blvd,20,true

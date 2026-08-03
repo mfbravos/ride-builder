@@ -1,0 +1,41 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "art-start",
+      "geometry": {"type": "Point", "coordinates": [-122.6765, 45.5231]},
+      "properties": {"name": "Waterfront Start", "category": "start", "tags": ["start"]}
+    },
+    {
+      "type": "Feature",
+      "id": "mural-east",
+      "geometry": {"type": "Point", "coordinates": [-122.6512, 45.5198]},
+      "properties": {"name": "Eastside Story Wall", "category": "public_art", "rating": 4.8}
+    },
+    {
+      "type": "Feature",
+      "id": "sculpture-north",
+      "geometry": {"type": "Point", "coordinates": [-122.6759, 45.5456]},
+      "properties": {"name": "North Reach Sculpture", "category": "public_art", "rating": 4.6}
+    },
+    {
+      "type": "Feature",
+      "id": "tiles-west",
+      "geometry": {"type": "Point", "coordinates": [-122.6997, 45.5264]},
+      "properties": {"name": "Westside Tile Walk", "category": "public_art", "rating": 4.5}
+    },
+    {
+      "type": "Feature",
+      "id": "bridge-installation",
+      "geometry": {"type": "Point", "coordinates": [-122.6708, 45.5052]},
+      "properties": {"name": "Bridge Light Installation", "category": "public_art", "rating": 4.4}
+    },
+    {
+      "type": "Feature",
+      "id": "park-frames",
+      "geometry": {"type": "Point", "coordinates": [-122.6421, 45.5353]},
+      "properties": {"name": "Park View Frames", "category": "public_art", "rating": 4.2}
+    }
+  ]
+}

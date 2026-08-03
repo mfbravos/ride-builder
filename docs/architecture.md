@@ -1,0 +1,168 @@
+# Release architecture
+
+## Status
+
+Phase 1 established stable boundaries and validation. Phase 2 implemented network-backed
+geocoding/routing, normalized route construction, typed provider errors, and GPX export. Phase 3
+adds stop optimization, automatic theme selection, diversified candidate generation, modular
+scoring, Markdown comparisons, and interactive Folium maps. Phase 4 completes strict POI import
+formats, structured route exports, offline CLI artifact workflows, examples, and end-to-end tests.
+The stabilization milestone adds structured provider capabilities, durable SQLite persistence,
+successful-response caching, cooperative rate limiting, and a complete build command.
+
+## Dependency direction
+
+```text
+CLI -> configuration/importers/artifacts -> domain models
+CLI -> storage + cached provider -> build artifacts
+route builder -> routing/geocoding ports -> domain models
+candidate generator -> optimizer + route builder + scorer
+provider adapters -> HTTP APIs + routing/geocoding ports
+file exporters -> exporter port + route candidates
+report/map adapters -> normalized candidates + POIs
+```
+
+The domain models do not import providers, file formats, HTTP clients, or UI libraries.
+Concrete adapters depend inward on protocols; the business layer receives those
+adapters through dependency injection.
+
+## Package responsibilities
+
+| Package | Responsibility | Current contents |
+| --- | --- | --- |
+| `models` | POIs, ride definitions, constraints, route result vocabulary | Pydantic models |
+| `config` | Decode and validate declarative ride files | YAML/JSON loader |
+| `cli` | User-facing commands | validation, conversion, report, and map artifact workflows |
+| `geocoding` | Address-to-coordinate boundary | protocol, result model, Nominatim adapter |
+| `routing` | Provider-neutral routing boundary | protocol, shared orchestration, GraphHopper, openrouteservice, and Valhalla adapters |
+| `route_builder` | Assemble a route from an ordered adventure | protocol and geocoded/optimized builder |
+| `optimization` | Choose or order stops | protocol and nearest-neighbor/2-opt implementation |
+| `scoring` | Modular route-quality evaluation | score models and weighted strategy composition |
+| `candidates` | Generate multiple alternatives | fixed/automatic selection and deterministic diversification |
+| `importers` | Read POI collections | strict YAML, JSON, CSV, and GeoJSON dispatch |
+| `exporters` | Write machine-readable route artifacts | GPX, JSON, GeoJSON, and CSV dispatch |
+| `reporting` | Compare candidates for people | protocol and ranked Markdown report |
+| `maps` | Render interactive HTML maps | protocol and toggleable Folium layers |
+| `storage` | Persist POIs, runs, candidates, artifacts, and cache values | versioned SQLite schema |
+| `utils` | Small cross-cutting helpers only | package boundary |
+
+## Architectural decisions
+
+### Everything is a POI
+
+Themes remain strings and categories remain open-ended. A routing provider only receives
+coordinates and constraints; it never interprets a theme such as `spicy_chicken`.
+
+### Configuration is strict at the boundary
+
+Unknown fields and invalid combinations fail immediately. Fixed selection requires explicit
+stop IDs. Automatic selection requires `minimum_stops`. Distances carry units and are
+normalized only for comparison.
+
+### Route geometry is an output, never a guess
+
+`RouteGeometry` requires at least two provider-returned coordinates. No fallback creates a
+straight line or synthetic route when a provider fails.
+
+### Provider responses normalize at the adapter boundary
+
+Provider geometry, distance, duration, elevation gain, and turn counts become the same domain
+models. Multi-stop routes are assembled from two-point provider stages so stage geometry and
+metrics remain exact and POI IDs can be restored by the route builder. Percent metrics remain
+`None` unless a provider can supply them reliably.
+
+### Capability gaps are explicit
+
+Adapters translate supported avoid/preference flags and attach candidate notes for preferences
+they cannot guarantee. The route builder enforces hard distance, climbing, gravel, and repeated
+road constraints only when the normalized result contains the needed metric. Valhalla delegates
+text geocoding because its routing service accepts coordinates from a separate geocoder.
+Adapters also expose `ProviderCapabilities`, allowing automation to inspect supported profiles,
+avoid controls, geocoding, metrics, and native alternatives without parsing prose notes.
+
+### Provider access is cached and throttled
+
+`CachedRoutingProvider` decorates the routing port. Canonical SHA-256 request keys exclude
+credentials, cached payloads are revalidated through domain models, failures are never cached,
+and expired values are removed on access. `AsyncRateLimiter` spaces high-level provider
+operations; deployments must still configure a rate compatible with their provider plan.
+
+### SQLite owns durable build history
+
+Schema version 1 stores imported POIs, run state, ranked normalized candidates, artifact paths,
+and expiring cache values. Foreign keys protect run ownership, candidate ranks are unique within
+a run, and run transitions require the existing state to be `running`.
+
+### Failures are typed and sanitized
+
+Authentication, quota, invalid request, malformed response, service availability, missing route,
+and unsupported capability failures have distinct exception types. Error messages do not include
+request URLs or credentials. No adapter fabricates a route after failure.
+
+### GPX is generated from normalized geometry
+
+The GPX exporter writes GPX 1.1 with one track segment per route stage. A namespaced extension
+records the provider, aggregate metrics, and stage POI IDs. Writes use a same-directory temporary
+file and atomic replacement so a partial export does not replace an existing artifact.
+
+### Optimization is deterministic and explainable
+
+The default optimizer uses WGS84 great-circle distance, nearest-neighbor construction, and 2-opt
+improvement. Automatic selection includes only active POIs whose category or tags match the
+theme, ranks them by rating/proximity, then rotates selections to create reproducible variants.
+Fixed stop order is never silently changed.
+
+### Diversification respects service cost
+
+Automatic candidates vary stop count from `minimum_stops` through the usable pool and rank a
+bounded, deterministic local search of stop orders by estimated routed distance before contacting
+the provider. Small pools receive an exhaustive permutation search; large pools use bounded
+rating/proximity rotations. Provider generation still stops when the requested viable count is
+reached rather than exhaustively routing every combination. If fewer distinct variants exist,
+usable candidates are returned with an explicit note instead of fabricating alternatives.
+
+### Missing metrics are not invented
+
+Scoring strategies return components only when their required provider metric and user
+preference exist. The weighted mean therefore compares available evidence without treating
+unknown bike-path, gravel, climbing, or repetition values as zero. Distance fit is always
+available and anchors every score.
+
+### Human outputs consume normalized candidates
+
+Markdown reports rank routes and show normalized metrics, stage order, and notes. Folium maps
+place each candidate in a toggleable feature group, infer missing geocoded marker locations from
+route-stage endpoints, escape user text, fit all geometry, and write atomically.
+
+### File formats converge at domain models
+
+YAML, JSON, CSV, and GeoJSON POI records all validate through `POI`; raw provider data never
+enters the importer contract. RouteCandidate JSON is the lossless artifact handoff, while GPX,
+GeoJSON, and CSV are projections for navigation, GIS, and tabular tools. Suffix dispatch is
+explicit and unknown formats fail before writing.
+
+### Artifact writes are recoverable
+
+Every machine artifact and Folium map is first written to a temporary file in the destination
+directory, then atomically replaced. The CLI performs reporting and conversion from normalized
+JSON without contacting a provider, making post-routing steps repeatable and safe to automate.
+
+### End-to-end tests remain offline
+
+Integration tests load checked-in examples, build and score multiple routes through an explicit
+offline provider, then render every output format. This tests the same ports as production while
+guaranteeing that CI does not consume provider quota or mistake invented geometry for a fallback.
+
+### Protocols isolate replaceable adapters
+
+GraphHopper, OpenRouteService, and Valhalla implement the same `RoutingProvider`
+protocol. Import/export formats and scoring strategies use equivalent ports, keeping future
+SQLite and AI-based components replaceable.
+
+## Post-0.1 opportunities
+
+- Add opt-in, redacted raw-response diagnostics without leaking provider payloads into domain
+  models.
+- Add provider-native alternative-route parameters when the routing port gains capability
+  metadata, allowing more than four distinct fixed-order/profile variants.
+- Persist component score breakdowns alongside candidates when a storage model is introduced.

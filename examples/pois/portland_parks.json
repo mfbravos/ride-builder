@@ -1,0 +1,44 @@
+{
+  "pois": [
+    {
+      "id": "park-start",
+      "name": "Waterfront Park Start",
+      "category": "start",
+      "latitude": 45.5231,
+      "longitude": -122.6765,
+      "tags": ["start"]
+    },
+    {
+      "id": "rose-garden",
+      "name": "Rose Garden Overlook",
+      "category": "park",
+      "latitude": 45.5190,
+      "longitude": -122.7080,
+      "estimated_stop_minutes": 25
+    },
+    {
+      "id": "peninsula",
+      "name": "Peninsula Picnic Lawn",
+      "category": "park",
+      "latitude": 45.5681,
+      "longitude": -122.6732,
+      "estimated_stop_minutes": 20
+    },
+    {
+      "id": "laurelhurst",
+      "name": "Laurelhurst Pond",
+      "category": "park",
+      "latitude": 45.5223,
+      "longitude": -122.6250,
+      "estimated_stop_minutes": 20
+    },
+    {
+      "id": "sellwood",
+      "name": "Sellwood River Meadow",
+      "category": "park",
+      "latitude": 45.4676,
+      "longitude": -122.6616,
+      "estimated_stop_minutes": 30
+    }
+  ]
+}

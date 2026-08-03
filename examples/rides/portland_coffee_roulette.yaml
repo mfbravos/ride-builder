@@ -1,0 +1,17 @@
+name: Portland Coffee Roulette
+start: home
+loop: true
+target_distance: 25 km
+theme: coffee
+poi_selection: automatic
+stop_order: optimized
+minimum_stops: 3
+candidate_count: 3
+constraints:
+  minimum_distance: 8 km
+  maximum_distance: 60 km
+  maximum_climbing_meters: 700
+  prefer_bike_paths: true
+  prefer_paved: true
+  avoid_highways: true
+  avoid_stairs: true
