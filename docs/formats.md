@@ -9,6 +9,23 @@ coordinate pairs, invalid URLs, and out-of-range values are rejected.
 `RideTemplateLoader` accepts `.yaml`, `.yml`, and `.json`. The root is one ride-template object;
 the same Pydantic schema and cross-field rules apply to both encodings.
 
+Distance-aware templates may provide a preferred range and a targeting policy:
+
+```yaml
+preferred_distance_minimum: 58 miles
+target_distance: 62 miles
+preferred_distance_maximum: 66 miles
+distance_targeting:
+  priority: balanced # flexible, balanced, or strict
+  extension_candidate_limit: 4
+  maximum_extension_corridors: 2
+```
+
+The target must lie inside the preferred range. `flexible` keeps quality-first ordering,
+`balanced` prefers an in-range quality-compliant candidate but permits a fallback, and `strict`
+requires an in-range result. Automatic mileage extensions use only explicitly configured
+verified bicycle/scenic-bikeway corridors; arbitrary geometry is never fabricated.
+
 ## POI imports
 
 `FilePOIImporter` dispatches by suffix:

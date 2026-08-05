@@ -20,7 +20,8 @@ ridebuilder web
 
 Open <http://127.0.0.1:8765> if the browser does not open automatically. The page provides a
 guided start/stops form, a checked-in Bakersfield preset, build status, an embedded interactive
-map, and GPX/JSON/GeoJSON/CSV downloads. Press `Ctrl+C` in the terminal to stop it. Use
+map, GPX/JSON/GeoJSON/CSV downloads, explicit preferred minimum/maximum mileage, and Flexible,
+Balanced, or Strict distance priority. Press `Ctrl+C` in the terminal to stop it. Use
 `ridebuilder web --no-open --port 9000` to choose a different local port.
 
 ## Requirements
@@ -148,6 +149,30 @@ Five named strategies (`balanced`, `bike_infrastructure`, `scenic`, `low_stress`
 `distance_target`) can therefore compare direct stages against meaningful corridor alternatives
 without changing stop order.
 
+When every base candidate misses the preferred mileage range, Balanced and Strict modes can
+plan a bounded number of longer, contiguous sections on explicitly configured `bike_path`,
+`bike_lane`, or `scenic_bikeway` corridors. Interior shaping points keep the provider on the
+verified geometry. Each routed extension is discarded if it introduces low-value short
+diversions, increases zigzag density, exceeds the configured repetition/major-road limits, or
+misses the requested bicycle-infrastructure floor. A stage-level flow repair can substitute a
+cleaner verified-corridor stage from another base strategy before adding mileage. Flexible remains quality-first;
+Balanced ranks an in-range compliant route ahead of out-of-range fallbacks; Strict returns an
+error when no compliant route reaches the range.
+
+```yaml
+preferred_distance_minimum: 58 miles
+target_distance: 62 miles
+preferred_distance_maximum: 66 miles
+distance_targeting:
+  priority: balanced
+  extension_candidate_limit: 4
+  maximum_extension_corridors: 2
+  maximum_repeated_road_percent: 20
+  maximum_low_value_short_diversions: 0
+  maximum_zigzags: 12
+  minimum_bike_infrastructure_percent: 40
+```
+
 The quality analyzer distinguishes evidence sources:
 
 - GraphHopper `road_class`, `surface`, `road_environment`, and `bike_network` path details are
@@ -187,7 +212,8 @@ destination_access:
 
 Decision reports list turn density, nearby-turn clusters, corridor continuity, navigation
 simplicity, and a review for every detected short diversion. The comparison map places
-low-value diversions in a red winner-only layer and retained safety/access diversions in green.
+low-value diversions in red and retained safety/access diversions in green, with separate winner
+and alternative-candidate layers.
 
 ## Phase 4 formats and CLI
 

@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from ridebuilder.models import POI, Distance, RideTemplate
+from ridebuilder.models import POI, Distance, DistancePriority, RideTemplate
 
 
 def test_distance_parses_supported_human_units() -> None:
@@ -100,5 +100,48 @@ def test_loop_and_out_and_back_are_mutually_exclusive() -> None:
                 "target_distance": "30 km",
                 "theme": "climbs",
                 "stops": ["summit"],
+            }
+        )
+
+
+def test_distance_priority_defaults_to_balanced() -> None:
+    template = RideTemplate.model_validate(
+        {
+            "name": "Balanced ride",
+            "start": "home",
+            "target_distance": "40 miles",
+            "theme": "coffee",
+            "stops": ["coffee"],
+        }
+    )
+
+    assert template.distance_targeting.priority is DistancePriority.BALANCED
+
+
+def test_target_must_be_inside_preferred_range() -> None:
+    with pytest.raises(ValidationError, match="below preferred distance minimum"):
+        RideTemplate.model_validate(
+            {
+                "name": "Outside preferred range",
+                "start": "home",
+                "target_distance": "40 miles",
+                "preferred_distance_minimum": "45 miles",
+                "preferred_distance_maximum": "50 miles",
+                "theme": "coffee",
+                "stops": ["coffee"],
+            }
+        )
+
+
+def test_strict_distance_priority_requires_preferred_range() -> None:
+    with pytest.raises(ValidationError, match="requires a preferred distance range"):
+        RideTemplate.model_validate(
+            {
+                "name": "Strict without bounds",
+                "start": "home",
+                "target_distance": "40 miles",
+                "theme": "coffee",
+                "stops": ["coffee"],
+                "distance_targeting": {"priority": "strict"},
             }
         )

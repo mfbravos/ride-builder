@@ -49,6 +49,11 @@ Review `comparison.md`, `route_decisions.md`, `baseline_comparison.md`, and
 unexplained loops, U-turns, disconnected geometry, fixed order, and return-to-start must also be
 checked. Corridor geometry must retain its cited source; do not hand-draw missing links.
 
+For distance-targeted builds, inspect the actual routed result rather than the pre-route estimate.
+Balanced/Strict corridor extensions are API-budgeted, preserve contiguous corridor order, and are
+quality-gated after routing. Strict mode deliberately fails with the closest achieved mileage
+when no candidate reaches the preferred range; it never silently downgrades to Flexible.
+
 ## Release gate
 
 Run the same checks as CI:

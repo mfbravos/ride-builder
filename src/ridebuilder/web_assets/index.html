@@ -26,7 +26,7 @@
         <span class="current-icon" aria-hidden="true">✓</span>
         <div>
           <strong>Your Bakersfield route is ready</strong>
-          <span>56.95 miles · 7 stages</span>
+          <span id="current-route-summary">Route artifacts available</span>
         </div>
         <a class="button secondary compact" href="/current/comparison.html">View map</a>
       </aside>
@@ -86,12 +86,32 @@
         <fieldset>
           <legend><span class="number">3</span> Ride preferences</legend>
           <div class="preference-grid">
-            <label class="range-field">
-              <span>Preferred distance <output id="target-output">40 miles</output></span>
-              <input id="target-miles" type="range" min="3" max="150" step="1" value="40">
-              <span class="range-scale"><span>3 mi</span><span>150 mi</span></span>
-              <small class="range-note">Used to assess the result; your stops determine the routed distance.</small>
-            </label>
+            <div class="range-field">
+              <label>
+                <span>Preferred distance <output id="target-output">40 miles</output></span>
+                <input id="target-miles" type="range" min="3" max="150" step="1" value="40">
+                <span class="range-scale"><span>3 mi</span><span>150 mi</span></span>
+              </label>
+              <div class="distance-fields">
+                <label>
+                  <span>Minimum</span>
+                  <input id="preferred-min-miles" type="number" min="3" max="300" step="1" value="36" required>
+                </label>
+                <label>
+                  <span>Maximum</span>
+                  <input id="preferred-max-miles" type="number" min="3" max="300" step="1" value="44" required>
+                </label>
+                <label>
+                  <span>Distance priority</span>
+                  <select id="distance-priority">
+                    <option value="flexible">Flexible</option>
+                    <option value="balanced" selected>Balanced</option>
+                    <option value="strict">Strict</option>
+                  </select>
+                </label>
+              </div>
+              <small class="range-note" id="distance-priority-note">Balanced prefers a route inside the range while preserving route quality.</small>
+            </div>
             <label class="toggle-field">
               <input id="optimize-order" type="checkbox">
               <span class="toggle" aria-hidden="true"></span>

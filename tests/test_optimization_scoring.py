@@ -114,3 +114,33 @@ def test_composite_scorer_skips_metrics_the_provider_did_not_supply() -> None:
         "target_distance",
         "stage_balance",
     }
+
+
+def test_distance_priority_changes_target_component_weight() -> None:
+    scorer = CompositeRouteScorer()
+    common = {
+        "preferred_distance_minimum": "27 km",
+        "preferred_distance_maximum": "33 km",
+    }
+    flexible = scorer.score(
+        _candidate(30_000),
+        _template(**common, distance_targeting={"priority": "flexible"}),
+    )
+    balanced = scorer.score(
+        _candidate(30_000),
+        _template(**common, distance_targeting={"priority": "balanced"}),
+    )
+    strict = scorer.score(
+        _candidate(30_000),
+        _template(**common, distance_targeting={"priority": "strict"}),
+    )
+
+    weights = [
+        next(
+            component.weight
+            for component in score.components
+            if component.name == "target_distance"
+        )
+        for score in (flexible, balanced, strict)
+    ]
+    assert weights == pytest.approx([0.08, 0.16, 0.32])

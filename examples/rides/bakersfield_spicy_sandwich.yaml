@@ -1,0 +1,144 @@
+name: Bakersfield Spicy Chicken Sandwich Loop
+start: quailwood-park
+loop: true
+target_distance: 39 miles
+preferred_distance_minimum: 35 miles
+preferred_distance_maximum: 43 miles
+distance_targeting:
+  priority: balanced
+  extension_candidate_limit: 4
+  maximum_extension_corridors: 2
+  maximum_extension_ratio: 6
+  minimum_extension_miles: 0.5
+  maximum_low_value_short_diversions: 0
+  maximum_zigzags: 12
+  maximum_repeated_road_percent: 20
+  minimum_bike_infrastructure_percent: 40
+theme: spicy-chicken-sandwich
+poi_selection: fixed
+stop_order: fixed
+stops:
+  - angry-chickz
+  - daves-hot-chicken
+  - stupid-wings
+  - jollibee
+  - chick-fil-a-stockdale
+candidate_count: 5
+constraints:
+  minimum_distance: 28 miles
+  maximum_distance: 46 miles
+  maximum_stage_distance: 24 miles
+  maximum_climbing_meters: 800
+  prefer_bike_paths: true
+  prefer_paved: true
+  avoid_highways: true
+  avoid_stairs: true
+quality_limits:
+  max_repeated_road_percent: 8
+  max_u_turns: 2
+  max_rectangular_loops: 3
+  max_major_arterial_percent: 35
+  minimum_bike_friendly_percent: 35
+  warning_only_when_metadata_incomplete: true
+  enforce_metric_limits: false
+route_simplicity:
+  minimum_useful_diversion_miles: 0.5
+  short_diversion_turn_limit: 2
+  same_corridor_return_distance_miles: 0.75
+route_flow:
+  reward_same_corridor_per_mile: 1.5
+  penalty_turns_within_0_2_miles: -2
+  penalty_same_road_rejoin: -5
+  penalty_zigzag: -6
+  reward_continuous_bike_path: 3
+destination_access:
+  exemption_radius_miles: 0.25
+route_scoring:
+  road_quality_weight: 0.24
+  bike_infrastructure_weight: 0.18
+  corridor_continuity_weight: 0.14
+  navigation_simplicity_weight: 0.12
+  route_coherence_weight: 0.08
+  distance_target_weight: 0.08
+  stage_balance_weight: 0.06
+  repeated_roads_weight: 0.04
+  artificial_detours_weight: 0.04
+  elevation_weight: 0.02
+corridors:
+  kern-river-parkway:
+    name: Kern River Parkway
+    type: bike_path
+    bonus: 15
+    geometry_file: ../corridors/bakersfield/kern_river_parkway.geojson
+    source: OpenStreetMap bicycle route relation 9710818
+  panorama-drive:
+    name: Panorama Drive
+    type: scenic_road
+    bonus: 8
+    geometry_file: ../corridors/bakersfield/panorama_drive.geojson
+    source: OpenStreetMap named highway ways
+  riverlakes-bikeway-loop:
+    name: Riverlakes Existing Class II Bikeway Loop
+    type: bike_lane
+    bonus: 12
+    geometry_file: ../corridors/bakersfield/riverlakes_bikeway_loop.geojson
+    source: City of Bakersfield Master Bikeways FeatureServer layer 8
+  panorama-east-bikeway-loop:
+    name: Panorama and East Bakersfield Bikeway Circuit
+    type: scenic_bikeway
+    bonus: 12
+    geometry_file: ../corridors/bakersfield/panorama_east_bikeway_loop.geojson
+    source: OpenStreetMap and City of Bakersfield Master Bikeways FeatureServer layer 8
+stages:
+  - from: quailwood-park
+    to: angry-chickz
+    preferred_corridors: [riverlakes-bikeway-loop]
+    strategies: [balanced, bike_infrastructure, scenic, distance_target]
+    maximum_shaping_points: 1
+  - from: angry-chickz
+    to: daves-hot-chicken
+    preferred_corridors: [kern-river-parkway]
+    strategies: [bike_infrastructure, scenic, distance_target]
+    maximum_shaping_points: 1
+  - from: daves-hot-chicken
+    to: stupid-wings
+    preferred_corridors: [kern-river-parkway]
+    strategies: [bike_infrastructure, scenic, distance_target]
+    maximum_shaping_points: 1
+  - from: stupid-wings
+    to: jollibee
+    preferred_corridors: [kern-river-parkway]
+    strategies: [distance_target]
+    maximum_shaping_points: 1
+candidate_strategies:
+  - balanced
+  - bike_infrastructure
+  - scenic
+  - low_stress
+  - distance_target
+gpx:
+  compatibility_mode: universal
+  include_waypoints: true
+  merge_track_segments: true
+  include_route_element: false
+gpx_profiles:
+  universal:
+    include_waypoints: true
+    merge_track_segments: true
+    include_route_element: false
+  ride_with_gps:
+    include_waypoints: true
+    merge_track_segments: true
+    include_route_element: false
+  komoot:
+    include_waypoints: true
+    merge_track_segments: true
+    include_route_element: false
+  staged:
+    include_waypoints: true
+    merge_track_segments: false
+    include_route_element: false
+  advanced_route:
+    include_waypoints: true
+    merge_track_segments: true
+    include_route_element: true

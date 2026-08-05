@@ -128,6 +128,19 @@ rating/proximity rotations. Provider generation still stops when the requested v
 reached rather than exhaustively routing every combination. If fewer distinct variants exist,
 usable candidates are returned with an explicit note instead of fabricating alternatives.
 
+### Distance extensions remain bounded and evidence-backed
+
+If corridor-aware base candidates all miss a configured preferred range, Balanced and Strict
+policies derive a small candidate beam from longer contiguous sections of stage-specific,
+externally sourced bicycle corridors. Cumulative-distance sampling retains interior geometry so
+the routing provider cannot shortcut a long LineString using only its endpoints. Estimates only
+prioritize API calls; actual routed distance and quality decide acceptance. Before extending, a
+flow-repair pass may replace a confusing stage with a cleaner verified-corridor version already
+routed by another base strategy. Extensions that add low-value diversions, increase zigzag
+density, exceed repetition/major-road limits, or fall below configured bicycle-infrastructure
+coverage are discarded. Strict filters to actual in-range results, while Balanced may return the
+best transparent fallback.
+
 ### Missing metrics are not invented
 
 Scoring strategies return components only when their required provider metric and user

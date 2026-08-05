@@ -106,9 +106,73 @@ def select_full_corridor_waypoints(
     ratio, lines = min(choices, key=lambda item: item[0])
     if ratio > maximum_detour_ratio:
         return None
-    anchors = [point for line in lines for point in (line[0], line[-1])]
-    selected = _sample_anchors(anchors, maximum_points)
+    selected = _sample_polyline(_flatten_lines(lines), maximum_points)
     return selected, ratio
+
+
+def select_targeted_corridor_extension(
+    corridor: VerifiedCorridor,
+    start: Coordinate,
+    end: Coordinate,
+    *,
+    target_stage_distance_meters: float,
+    maximum_points: int,
+    maximum_detour_ratio: float,
+) -> tuple[list[Coordinate], float, float] | None:
+    """Select a longer contiguous corridor section closest to a stage-distance target."""
+
+    if maximum_points < 2:
+        raise ValueError("a corridor extension requires at least two shaping points")
+    direct = max(haversine_meters(start, end), 1)
+    choices: list[tuple[float, float, tuple[Coordinate, ...]]] = []
+    for raw_lines in (
+        _orient_line_sequence(corridor.lines),
+        _orient_line_sequence(tuple(tuple(reversed(line)) for line in reversed(corridor.lines))),
+    ):
+        points = _flatten_lines(raw_lines)
+        if len(points) < 2:
+            continue
+        start_index = min(
+            range(len(points)), key=lambda index: haversine_meters(start, points[index])
+        )
+        end_index = min(range(len(points)), key=lambda index: haversine_meters(end, points[index]))
+        if start_index > end_index:
+            points = tuple(reversed(points))
+            start_index = len(points) - 1 - start_index
+            end_index = len(points) - 1 - end_index
+        cumulative = _cumulative_distances(points)
+        for low in range(start_index + 1):
+            for high in range(end_index, len(points)):
+                if high <= low:
+                    continue
+                corridor_distance = cumulative[high] - cumulative[low]
+                estimated = (
+                    haversine_meters(start, points[low])
+                    + corridor_distance
+                    + haversine_meters(points[high], end)
+                )
+                ratio = estimated / direct
+                if ratio > maximum_detour_ratio:
+                    continue
+                choices.append(
+                    (
+                        abs(estimated - target_stage_distance_meters),
+                        estimated,
+                        points[low : high + 1],
+                    )
+                )
+    if not choices:
+        return None
+    _, estimated, section = min(choices, key=lambda item: (item[0], item[1]))
+    selected = _sample_polyline(section, maximum_points)
+    selected = [
+        point
+        for point in selected
+        if haversine_meters(start, point) > 75 and haversine_meters(end, point) > 75
+    ]
+    if len(selected) < 2:
+        return None
+    return selected, estimated / direct, estimated
 
 
 def _orient_line_sequence(
@@ -139,17 +203,39 @@ def _sequence_distance(
     return total
 
 
-def _sample_anchors(anchors: list[Coordinate], maximum_points: int) -> list[Coordinate]:
+def _flatten_lines(lines: tuple[tuple[Coordinate, ...], ...]) -> tuple[Coordinate, ...]:
     distinct: list[Coordinate] = []
-    for point in anchors:
-        if not distinct or haversine_meters(distinct[-1], point) > 75:
-            distinct.append(point)
-    if len(distinct) <= maximum_points:
-        return distinct
-    return [
-        distinct[round(index * (len(distinct) - 1) / (maximum_points - 1))]
-        for index in range(maximum_points)
-    ]
+    for line in lines:
+        for point in line:
+            if not distinct or haversine_meters(distinct[-1], point) > 1:
+                distinct.append(point)
+    return tuple(distinct)
+
+
+def _cumulative_distances(points: tuple[Coordinate, ...]) -> list[float]:
+    cumulative = [0.0]
+    for first, second in pairwise(points):
+        cumulative.append(cumulative[-1] + haversine_meters(first, second))
+    return cumulative
+
+
+def _sample_polyline(points: tuple[Coordinate, ...], maximum_points: int) -> list[Coordinate]:
+    if len(points) <= maximum_points:
+        return list(points)
+    cumulative = _cumulative_distances(points)
+    total = cumulative[-1]
+    if total <= 0:
+        return [points[0]]
+    selected: list[Coordinate] = []
+    for index in range(maximum_points):
+        target = total * index / (maximum_points - 1)
+        point_index = min(
+            range(len(points)), key=lambda candidate: abs(cumulative[candidate] - target)
+        )
+        point = points[point_index]
+        if not selected or point != selected[-1]:
+            selected.append(point)
+    return selected
 
 
 def _load_corridor(corridor_id: str, definition: CorridorDefinition) -> VerifiedCorridor:

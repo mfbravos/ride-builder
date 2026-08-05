@@ -26,6 +26,8 @@ from ridebuilder.importers import FilePOIImporter
 from ridebuilder.models import (
     POI,
     Distance,
+    DistancePriority,
+    DistanceTargetingOptions,
     DistanceUnit,
     POISelection,
     RideTemplate,
@@ -77,6 +79,9 @@ class WebBuildRequest(BaseModel):
     start_address: str = Field(min_length=1, max_length=300)
     stops: list[WebStop] = Field(min_length=1, max_length=20)
     target_miles: float = Field(default=40, ge=3, le=300)
+    preferred_minimum_miles: float | None = Field(default=None, ge=3, le=300)
+    preferred_maximum_miles: float | None = Field(default=None, ge=3, le=300)
+    distance_priority: DistancePriority = DistancePriority.BALANCED
     optimize_order: bool = False
     loop: bool = True
     provider: str = Field(default="graphhopper", pattern="^graphhopper$")
@@ -90,7 +95,21 @@ class WebBuildRequest(BaseModel):
         ]
         if len(addresses) != len(set(addresses)):
             raise ValueError("start and stop addresses must be unique")
+        minimum, maximum = self.preferred_bounds
+        if minimum > maximum:
+            raise ValueError("preferred minimum distance cannot exceed preferred maximum")
+        if not minimum <= self.target_miles <= maximum:
+            raise ValueError("target distance must be inside the preferred distance range")
         return self
+
+    @property
+    def preferred_bounds(self) -> tuple[float, float]:
+        minimum = self.preferred_minimum_miles
+        maximum = self.preferred_maximum_miles
+        return (
+            max(3, round(self.target_miles * 0.9, 1)) if minimum is None else minimum,
+            round(self.target_miles * 1.1, 1) if maximum is None else maximum,
+        )
 
     def to_domain(self) -> tuple[RideTemplate, list[POI]]:
         """Create a provider-neutral fixed-stop ride from browser fields."""
@@ -121,17 +140,15 @@ class WebBuildRequest(BaseModel):
                 )
             )
         target = Distance(value=self.target_miles, unit=DistanceUnit.MILES)
+        preferred_minimum, preferred_maximum = self.preferred_bounds
         template = RideTemplate(
             name=self.name,
             start=start_id,
             loop=self.loop,
             target_distance=target,
-            preferred_distance_minimum=Distance(
-                value=max(3, round(self.target_miles * 0.9, 1)), unit=DistanceUnit.MILES
-            ),
-            preferred_distance_maximum=Distance(
-                value=round(self.target_miles * 1.1, 1), unit=DistanceUnit.MILES
-            ),
+            preferred_distance_minimum=Distance(value=preferred_minimum, unit=DistanceUnit.MILES),
+            preferred_distance_maximum=Distance(value=preferred_maximum, unit=DistanceUnit.MILES),
+            distance_targeting=DistanceTargetingOptions(priority=self.distance_priority),
             theme="destination",
             poi_selection=POISelection.FIXED,
             stop_order=StopOrder.OPTIMIZED if self.optimize_order else StopOrder.FIXED,
@@ -188,11 +205,13 @@ class WebApplication:
 
     def configuration(self) -> dict[str, object]:
         current = self.root / "output" / "bakersfield" / "final"
+        current_summary = _current_route_summary(current / "winner.json")
         return {
             "private": True,
             "provider": "graphhopper",
             "providerConfigured": bool(os.getenv("GRAPHHOPPER_API_KEY")),
             "currentRouteAvailable": (current / "comparison.html").is_file(),
+            "currentRoute": current_summary,
             "preset": _bakersfield_browser_preset(),
         }
 
@@ -214,8 +233,10 @@ class WebApplication:
         try:
             if job.request.preset == "bakersfield-hot-chicken":
                 template, pois = _load_bakersfield_preset(self.root)
+                template = _apply_web_distance_preferences(template, job.request)
             else:
                 template, pois = job.request.to_domain()
+                pois = _hydrate_known_poi_coordinates(self.root, pois)
             args = argparse.Namespace(
                 provider=job.request.provider,
                 output=job.output,
@@ -239,6 +260,7 @@ class WebApplication:
                 "score": winner.get("score"),
                 "bikeInfrastructurePercent": quality.get("bike_infrastructure_percent"),
                 "majorRoadPercent": quality.get("major_road_percent"),
+                "distancePriority": template.distance_targeting.priority.value,
                 "mapUrl": f"/runs/{job.id}/comparison.html",
                 "downloads": {
                     "GPX": f"/runs/{job.id}/winner.gpx",
@@ -457,46 +479,111 @@ def _load_env_file(path: Path) -> None:
 
 
 def _load_bakersfield_preset(root: Path) -> tuple[RideTemplate, list[POI]]:
-    ride = root / "examples" / "rides" / "bakersfield_hot_chicken.yaml"
+    ride = root / "examples" / "rides" / "bakersfield_spicy_sandwich.yaml"
     pois = root / "examples" / "pois" / "bakersfield_hot_chicken.yaml"
     if not ride.is_file() or not pois.is_file():
         raise ValueError("the Bakersfield preset files are not available in this workspace")
     return RideTemplateLoader().load(ride), FilePOIImporter().import_pois(pois)
 
 
+def _hydrate_known_poi_coordinates(root: Path, pois: list[POI]) -> list[POI]:
+    """Reuse verified local coordinates when a form address matches the POI catalog."""
+    catalog_path = root / "examples" / "pois" / "bakersfield_hot_chicken.yaml"
+    if not catalog_path.is_file():
+        return pois
+    catalog = FilePOIImporter().import_pois(catalog_path)
+    known_by_address = {
+        _normalized_address_key(known.address): known
+        for known in catalog
+        if known.address and known.coordinate is not None
+    }
+    hydrated: list[POI] = []
+    for poi in pois:
+        known = known_by_address.get(_normalized_address_key(poi.address)) if poi.address else None
+        if poi.coordinate is not None or known is None:
+            hydrated.append(poi)
+            continue
+        hydrated.append(
+            poi.model_copy(
+                update={
+                    "latitude": known.latitude,
+                    "longitude": known.longitude,
+                    "source": f"{poi.source or 'local web form'}; verified local POI catalog",
+                }
+            )
+        )
+    return hydrated
+
+
+def _normalized_address_key(address: str) -> str:
+    """Create a conservative match key while ignoring suite spelling and punctuation."""
+    without_unit = re.sub(
+        r"(?:\b(?:apartment|apt|suite|ste|unit)\b|#)\s*[a-z0-9-]+",
+        " ",
+        address.casefold(),
+    )
+    aliases = {
+        "avenue": "ave",
+        "boulevard": "blvd",
+        "california": "ca",
+        "drive": "dr",
+        "highway": "hwy",
+        "lane": "ln",
+        "road": "rd",
+        "street": "st",
+    }
+    tokens = re.findall(r"[a-z0-9]+", without_unit)
+    return " ".join(aliases.get(token, token) for token in tokens)
+
+
+def _apply_web_distance_preferences(
+    template: RideTemplate, request: WebBuildRequest
+) -> RideTemplate:
+    minimum, maximum = request.preferred_bounds
+    return template.model_copy(
+        update={
+            "target_distance": Distance(value=request.target_miles, unit=DistanceUnit.MILES),
+            "preferred_distance_minimum": Distance(value=minimum, unit=DistanceUnit.MILES),
+            "preferred_distance_maximum": Distance(value=maximum, unit=DistanceUnit.MILES),
+            "distance_targeting": template.distance_targeting.model_copy(
+                update={"priority": request.distance_priority}
+            ),
+        }
+    )
+
+
 def _bakersfield_browser_preset() -> dict[str, object]:
     return {
         "id": "bakersfield-hot-chicken",
-        "name": "Bakersfield Hot Chicken Gauntlet",
+        "name": "Bakersfield Spicy Chicken Sandwich Loop",
         "startName": "Quailwood Park",
         "startAddress": "7400 Quailwood Dr, Bakersfield, CA 93309",
-        "targetMiles": 62,
+        "targetMiles": 39,
+        "preferredMinimumMiles": 35,
+        "preferredMaximumMiles": 43,
+        "distancePriority": "balanced",
         "loop": True,
         "optimizeOrder": False,
         "stops": [
             {
-                "name": "Houston TX Hot Chicken",
-                "address": "3925 Rosedale Hwy, Suite B, Bakersfield, CA 93308",
-            },
-            {
-                "name": "Angry Chickz",
+                "name": "Angry Chickz - Calloway",
                 "address": "2765 Calloway Dr, Suite 100, Bakersfield, CA 93312",
-            },
-            {
-                "name": "Bucky's Hot Chicken",
-                "address": "1517 18th St, Bakersfield, CA 93301",
-            },
-            {
-                "name": "Stupid Wings",
-                "address": "2625 Mount Vernon Ave, Suite 106, Bakersfield, CA 93306",
             },
             {
                 "name": "Dave's Hot Chicken",
                 "address": "5291 Gosford Rd, Bakersfield, CA 93313",
             },
             {
+                "name": "Stupid Wings",
+                "address": "2625 Mount Vernon Ave, Suite 106, Bakersfield, CA 93306",
+            },
+            {
                 "name": "Jollibee",
                 "address": "5520 Stockdale Hwy, Bakersfield, CA 93309",
+            },
+            {
+                "name": "Chick-fil-A",
+                "address": "5260 Stockdale Hwy, Bakersfield, CA 93309",
             },
         ],
     }
@@ -515,6 +602,19 @@ def _unique_slug(name: str, used: set[str]) -> str:
 
 def _optional_rounded_feet(value: object) -> int | None:
     return round(float(value) * 3.28084) if isinstance(value, int | float) else None
+
+
+def _current_route_summary(path: Path) -> dict[str, object] | None:
+    try:
+        candidate = json.loads(path.read_text(encoding="utf-8"))
+        metrics = candidate["metrics"]
+        stages = candidate["stages"]
+        return {
+            "distanceMiles": round(float(metrics["distance_meters"]) / 1609.344, 2),
+            "stageCount": len(stages),
+        }
+    except (KeyError, OSError, TypeError, ValueError, json.JSONDecodeError):
+        return None
 
 
 def _validation_message(exc: Exception) -> str:

@@ -70,19 +70,20 @@ class CachedRoutingProvider:
         normalized_query = query.strip()
         key = _cache_key({"query": normalized_query.casefold(), "limit": limit})
         cached = self._cache.get_cache(f"geocode:{self.name}", key)
-        if isinstance(cached, list):
+        if isinstance(cached, list) and cached:
             try:
                 return [GeocodingResult.model_validate(item) for item in cached]
             except (TypeError, ValidationError, ValueError):
                 pass
         await self._acquire()
         results = await self._provider.geocode(normalized_query, limit=limit)
-        self._cache.set_cache(
-            f"geocode:{self.name}",
-            key,
-            [result.model_dump(mode="json") for result in results],
-            ttl_seconds=self._geocode_ttl,
-        )
+        if results:
+            self._cache.set_cache(
+                f"geocode:{self.name}",
+                key,
+                [result.model_dump(mode="json") for result in results],
+                ttl_seconds=self._geocode_ttl,
+            )
         return results
 
     async def route(

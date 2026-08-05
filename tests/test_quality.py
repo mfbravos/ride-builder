@@ -2,7 +2,12 @@ from itertools import pairwise
 
 import pytest
 
-from ridebuilder.corridors import VerifiedCorridor, select_full_corridor_waypoints
+from ridebuilder.candidates.diversified import _extension_is_safe
+from ridebuilder.corridors import (
+    VerifiedCorridor,
+    select_full_corridor_waypoints,
+    select_targeted_corridor_extension,
+)
 from ridebuilder.models import (
     Coordinate,
     GeometryQualityMetrics,
@@ -467,6 +472,90 @@ def test_full_multiline_corridor_preserves_ordered_section_anchors() -> None:
     assert choice is not None
     points, _ = choice
     assert points == [*first, *second]
+
+
+def test_full_corridor_sampling_keeps_interior_shape_points() -> None:
+    line = tuple(_coordinate(35, -119 + index * 0.002) for index in range(9))
+    corridor = VerifiedCorridor(
+        id="long-line",
+        name="Long line",
+        type="bike_path",
+        bonus=8,
+        source="fixture",
+        lines=(line,),
+    )
+
+    choice = select_full_corridor_waypoints(
+        corridor,
+        _coordinate(35, -119.001),
+        _coordinate(35, -118.983),
+        maximum_points=4,
+        maximum_detour_ratio=2,
+    )
+
+    assert choice is not None
+    points, _ = choice
+    assert len(points) == 4
+    assert points[0] == line[0] and points[-1] == line[-1]
+    assert points[1] in line[1:-1] and points[2] in line[1:-1]
+
+
+def test_targeted_corridor_extension_selects_contiguous_extra_mileage() -> None:
+    line = tuple(_coordinate(35, -119 + index * 0.002) for index in range(12))
+    corridor = VerifiedCorridor(
+        id="target-line",
+        name="Target line",
+        type="bike_path",
+        bonus=8,
+        source="fixture",
+        lines=(line,),
+    )
+    start = line[3]
+    end = line[7]
+    direct = haversine_meters(start, end)
+
+    choice = select_targeted_corridor_extension(
+        corridor,
+        start,
+        end,
+        target_stage_distance_meters=direct + 500,
+        maximum_points=4,
+        maximum_detour_ratio=3,
+    )
+
+    assert choice is not None
+    points, _, estimated = choice
+    assert len(points) >= 2
+    assert estimated > direct + 300
+    indices = [line.index(point) for point in points]
+    assert indices == sorted(indices)
+
+
+def test_distance_extension_gate_rejects_new_short_diversion() -> None:
+    source_points = [
+        _coordinate(35, -119.010),
+        _coordinate(35, -119.004),
+        _coordinate(35, -118.996),
+    ]
+    source = _analyzed_candidate(
+        _flow_stage(
+            source_points,
+            streets=[(0, 2, "Coffee Road")],
+            road_classes=[(0, 2, "primary")],
+            bike_networks=[(0, 2, "regional")],
+        ),
+        "source",
+    )
+    extension = _analyzed_candidate(_short_detour_stage(), "extension")
+    extension = extension.model_copy(
+        update={
+            "metrics": extension.metrics.model_copy(
+                update={"distance_meters": source.metrics.distance_meters + 1000}
+            )
+        }
+    )
+
+    assert _extension_is_safe(extension, source, _template()) is False
 
 
 def test_route_scoring_prefers_quality_over_exact_distance() -> None:

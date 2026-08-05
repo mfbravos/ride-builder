@@ -4,10 +4,19 @@ from itertools import pairwise
 import pytest
 
 from ridebuilder.candidates import CandidateGenerationError, DiversifiedCandidateGenerator
+from ridebuilder.candidates.diversified import (
+    _apply_distance_policy,
+    _candidate_rank_key,
+    _corridor_extension_plans,
+    _corridor_flow_repair_plans,
+)
+from ridebuilder.corridors import VerifiedCorridor
 from ridebuilder.geocoding import GeocodingResult
 from ridebuilder.models import (
     POI,
+    CandidateStrategy,
     Coordinate,
+    GeometryQualityMetrics,
     RideTemplate,
     RouteCandidate,
     RouteConstraints,
@@ -69,6 +78,12 @@ class CandidateProvider:
             stages=stages,
             metrics=metrics,
         )
+
+
+class MissingGeocodeProvider(CandidateProvider):
+    async def geocode(self, query: str, *, limit: int = 5) -> list[GeocodingResult]:
+        del query, limit
+        return []
 
 
 def _poi(
@@ -174,6 +189,36 @@ def test_fixed_order_can_generate_one_prescribed_candidate() -> None:
     assert provider.profiles == [RoutingProfile.ROAD]
 
 
+def test_fixed_stop_geocoding_error_names_stop_and_address() -> None:
+    template = RideTemplate.model_validate(
+        {
+            "name": "Missing address",
+            "start": "home",
+            "target_distance": "20 km",
+            "theme": "coffee",
+            "stops": ["daves"],
+            "candidate_count": 1,
+        }
+    )
+    pois = [
+        _poi("home", -119.08, category="start"),
+        POI(
+            id="daves",
+            name="Dave's Hot Chicken",
+            address="5291 Gosford Rd, Bakersfield, CA 93313",
+            category="restaurant",
+        ),
+    ]
+
+    with pytest.raises(
+        CandidateGenerationError,
+        match=r"Dave's Hot Chicken.*5291 Gosford Rd.*verified coordinates",
+    ):
+        asyncio.run(
+            DiversifiedCandidateGenerator(MissingGeocodeProvider()).generate(template, pois)
+        )
+
+
 def test_automatic_generation_varies_stop_count_to_approach_target() -> None:
     template = RideTemplate.model_validate(
         {
@@ -218,3 +263,240 @@ def test_automatic_generation_requires_enough_usable_theme_pois() -> None:
 
     with pytest.raises(CandidateGenerationError, match="requires 2"):
         asyncio.run(DiversifiedCandidateGenerator(CandidateProvider()).generate(template, pois))
+
+
+def test_balanced_distance_priority_ranks_in_range_candidate_first() -> None:
+    template = RideTemplate.model_validate(
+        {
+            "name": "Balanced range",
+            "start": "home",
+            "target_distance": "30 km",
+            "preferred_distance_minimum": "29 km",
+            "preferred_distance_maximum": "31 km",
+            "theme": "coffee",
+            "stops": ["a"],
+            "distance_targeting": {"priority": "balanced"},
+        }
+    )
+    in_range = _route_candidate(30_000, score=60)
+    higher_quality_but_short = _route_candidate(24_000, score=95)
+
+    ranked = sorted(
+        [higher_quality_but_short, in_range],
+        key=lambda candidate: _candidate_rank_key(candidate, template),
+    )
+
+    assert ranked[0].id == in_range.id
+
+
+def test_flexible_distance_priority_keeps_score_first() -> None:
+    template = RideTemplate.model_validate(
+        {
+            "name": "Flexible range",
+            "start": "home",
+            "target_distance": "30 km",
+            "preferred_distance_minimum": "29 km",
+            "preferred_distance_maximum": "31 km",
+            "theme": "coffee",
+            "stops": ["a"],
+            "distance_targeting": {"priority": "flexible"},
+        }
+    )
+    in_range = _route_candidate(30_000, score=60)
+    higher_quality_but_short = _route_candidate(24_000, score=95)
+
+    ranked = sorted(
+        [in_range, higher_quality_but_short],
+        key=lambda candidate: _candidate_rank_key(candidate, template),
+    )
+
+    assert ranked[0].id == higher_quality_but_short.id
+
+
+def test_strict_distance_priority_reports_closest_candidate() -> None:
+    template = RideTemplate.model_validate(
+        {
+            "name": "Strict range",
+            "start": "home",
+            "target_distance": "30 km",
+            "preferred_distance_minimum": "29 km",
+            "preferred_distance_maximum": "31 km",
+            "theme": "coffee",
+            "stops": ["a"],
+            "distance_targeting": {"priority": "strict"},
+        }
+    )
+
+    with pytest.raises(CandidateGenerationError, match=r"closest candidate was 14\.91 mi"):
+        _apply_distance_policy([_route_candidate(24_000, score=95)], template)
+
+
+def test_corridor_extension_planner_targets_preferred_band() -> None:
+    template = RideTemplate.model_validate(
+        {
+            "name": "Verified extension",
+            "start": "home",
+            "loop": False,
+            "target_distance": "10 km",
+            "preferred_distance_minimum": "9 km",
+            "preferred_distance_maximum": "11 km",
+            "theme": "coffee",
+            "stops": ["a"],
+            "candidate_count": 1,
+            "corridors": {
+                "greenway": {
+                    "name": "Greenway",
+                    "type": "bike_path",
+                    "geometry_file": "unused.geojson",
+                    "source": "fixture",
+                }
+            },
+            "stages": [
+                {
+                    "from": "home",
+                    "to": "a",
+                    "preferred_corridors": ["greenway"],
+                }
+            ],
+        }
+    )
+    home = _poi("home", 0, category="start")
+    destination = _poi("a", 0.03)
+    source = _route_candidate(6000, score=80)
+    source = source.model_copy(
+        update={
+            "stages": [
+                source.stages[0].model_copy(
+                    update={
+                        "geometry": RouteGeometry(points=[home.coordinate, destination.coordinate])
+                    }
+                )
+            ]
+        }
+    )
+    line = tuple(Coordinate(latitude=45.5, longitude=-0.03 + index * 0.01) for index in range(10))
+    corridor = VerifiedCorridor(
+        id="greenway",
+        name="Greenway",
+        type="bike_path",
+        bonus=10,
+        source="fixture",
+        lines=(line,),
+    )
+
+    plans = _corridor_extension_plans(
+        template,
+        ["home", "a"],
+        {"home": home, "a": destination},
+        {"greenway": corridor},
+        {CandidateStrategy.BIKE_INFRASTRUCTURE: ({}, {})},
+        {CandidateStrategy.BIKE_INFRASTRUCTURE: source},
+    )
+
+    assert plans
+    assert 9000 <= plans[0].estimated_distance_meters <= 11_000
+    assert ("home", "a") in plans[0].shaping
+
+
+def test_flow_repair_replaces_confusing_stage_with_verified_corridor() -> None:
+    template = RideTemplate.model_validate(
+        {
+            "name": "Flow repair",
+            "start": "home",
+            "loop": False,
+            "target_distance": "24 km",
+            "preferred_distance_minimum": "23 km",
+            "preferred_distance_maximum": "25 km",
+            "theme": "coffee",
+            "stops": ["a"],
+            "candidate_count": 1,
+        }
+    )
+    source = _quality_candidate("distance_target", 20_000, low=1, zigzags=6, bike=35)
+    alternative = _quality_candidate("bike_infrastructure", 24_000, low=0, zigzags=1, bike=80)
+    corridor = VerifiedCorridor(
+        id="greenway",
+        name="Greenway",
+        type="bike_path",
+        bonus=10,
+        source="fixture",
+        lines=(
+            (
+                Coordinate(latitude=45.5, longitude=-122.7),
+                Coordinate(latitude=45.6, longitude=-122.6),
+            ),
+        ),
+    )
+    stage_key = ("home", "a")
+    shaping = [
+        Coordinate(latitude=45.53, longitude=-122.67),
+        Coordinate(latitude=45.57, longitude=-122.63),
+    ]
+
+    plans = _corridor_flow_repair_plans(
+        template,
+        {
+            CandidateStrategy.DISTANCE_TARGET: ({}, {}),
+            CandidateStrategy.BIKE_INFRASTRUCTURE: (
+                {stage_key: shaping},
+                {stage_key: [corridor]},
+            ),
+        },
+        {
+            CandidateStrategy.DISTANCE_TARGET: source,
+            CandidateStrategy.BIKE_INFRASTRUCTURE: alternative,
+        },
+    )
+
+    assert len(plans) == 1
+    assert plans[0].source is source
+    assert plans[0].estimated_distance_meters == 24_000
+    assert plans[0].shaping[stage_key] == shaping
+
+
+def _route_candidate(distance_meters: float, *, score: float) -> RouteCandidate:
+    stage = RouteStage(
+        from_poi_id="home",
+        to_poi_id="a",
+        geometry=RouteGeometry(
+            points=[
+                Coordinate(latitude=45.5, longitude=-122.7),
+                Coordinate(latitude=45.6, longitude=-122.6),
+            ]
+        ),
+        metrics=RouteMetrics(distance_meters=distance_meters),
+    )
+    return RouteCandidate(
+        id=f"route-{distance_meters:.0f}",
+        provider="fixture",
+        stages=[stage],
+        metrics=stage.metrics,
+        score=score,
+    )
+
+
+def _quality_candidate(
+    strategy: str, distance_meters: float, *, low: int, zigzags: int, bike: float
+) -> RouteCandidate:
+    candidate = _route_candidate(distance_meters, score=80)
+    quality = GeometryQualityMetrics(
+        direct_distance_meters=distance_meters * 0.9,
+        detour_ratio=1.1,
+        net_progress_ratio=0.9,
+        repeated_edge_percent=5,
+        loopback_distance_meters=0,
+        parallel_return_count=0,
+        u_turn_count=0,
+        sharp_turn_count=4,
+        sharp_turn_density=0.2,
+        short_diversion_count=low,
+        low_value_short_diversion_count=low,
+        zigzag_count=zigzags,
+        turns_within_0_2_miles=zigzags,
+        rectangular_loop_count=0,
+        artificial_detour_count=low + zigzags,
+        metadata_coverage_percent=100,
+        bike_infrastructure_percent=bike,
+    )
+    stages = [stage.model_copy(update={"quality": quality}) for stage in candidate.stages]
+    return candidate.model_copy(update={"strategy": strategy, "stages": stages, "quality": quality})

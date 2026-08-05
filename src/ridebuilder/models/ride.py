@@ -65,6 +65,30 @@ class CandidateStrategy(StrEnum):
     DISTANCE_TARGET = "distance_target"
 
 
+class DistancePriority(StrEnum):
+    """How strongly candidate generation must honor the preferred distance range."""
+
+    FLEXIBLE = "flexible"
+    BALANCED = "balanced"
+    STRICT = "strict"
+
+
+class DistanceTargetingOptions(BaseModel):
+    """Bounded verified-corridor extension and distance-selection policy."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    priority: DistancePriority = DistancePriority.BALANCED
+    extension_candidate_limit: int = Field(default=3, ge=0, le=10)
+    maximum_extension_corridors: int = Field(default=2, ge=1, le=4)
+    maximum_extension_ratio: float = Field(default=6, ge=1, le=10)
+    minimum_extension_miles: float = Field(default=0.5, gt=0, le=25)
+    maximum_low_value_short_diversions: int = Field(default=0, ge=0)
+    maximum_zigzags: int = Field(default=20, ge=0)
+    maximum_repeated_road_percent: float = Field(default=25, ge=0, le=100)
+    minimum_bike_infrastructure_percent: float | None = Field(default=None, ge=0, le=100)
+
+
 class GPXProfile(StrEnum):
     """Named GPX shapes for navigation apps and stage-level analysis."""
 
@@ -284,6 +308,7 @@ class RideTemplate(BaseModel):
     stops: list[StableId] = Field(default_factory=list)
     minimum_stops: int | None = Field(default=None, ge=1)
     candidate_count: int = Field(default=3, ge=1, le=20)
+    distance_targeting: DistanceTargetingOptions = Field(default_factory=DistanceTargetingOptions)
     constraints: RouteConstraints = Field(default_factory=RouteConstraints)
     preferred_distance_minimum: Distance | None = None
     preferred_distance_maximum: Distance | None = None
@@ -326,6 +351,20 @@ class RideTemplate(BaseModel):
             > self.preferred_distance_maximum.kilometers
         ):
             raise ValueError("preferred distance minimum cannot exceed maximum")
+        if (
+            self.preferred_distance_minimum
+            and self.target_distance.kilometers < self.preferred_distance_minimum.kilometers
+        ):
+            raise ValueError("target_distance cannot be below preferred distance minimum")
+        if (
+            self.preferred_distance_maximum
+            and self.target_distance.kilometers > self.preferred_distance_maximum.kilometers
+        ):
+            raise ValueError("target_distance cannot exceed preferred distance maximum")
+        if self.distance_targeting.priority is DistancePriority.STRICT and (
+            self.preferred_distance_minimum is None or self.preferred_distance_maximum is None
+        ):
+            raise ValueError("strict distance priority requires a preferred distance range")
         if len(set(self.candidate_strategies)) != len(self.candidate_strategies):
             raise ValueError("candidate_strategies must be unique")
         stage_strategies: dict[tuple[str, str], set[CandidateStrategy]] = {}

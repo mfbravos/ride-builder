@@ -67,3 +67,14 @@ pois:
     tags: [restaurant, fried-chicken]
     estimated_stop_minutes: 15
     source: OpenStreetMap Nominatim
+
+  - id: chick-fil-a-stockdale
+    name: Chick-fil-A – Stockdale
+    address: 5260 Stockdale Hwy, Bakersfield, CA 93309
+    latitude: 35.3546780
+    longitude: -119.0605072
+    category: spicy-chicken
+    tags: [restaurant, spicy-chicken, sandwich]
+    notes: Spicy Chicken Sandwich
+    estimated_stop_minutes: 15
+    source: GraphHopper geocoder

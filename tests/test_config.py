@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from ridebuilder.config import ConfigurationError, RideTemplateLoader
-from ridebuilder.models import GPXProfile
+from ridebuilder.models import DistancePriority, GPXProfile
 
 
 def test_loads_valid_yaml_fixture() -> None:
@@ -89,6 +89,11 @@ route_flow:
   reward_continuous_bike_path: 3
 destination_access:
   exemption_radius_miles: 0.25
+distance_targeting:
+  priority: strict
+  extension_candidate_limit: 4
+preferred_distance_minimum: 36 miles
+preferred_distance_maximum: 44 miles
 """,
         encoding="utf-8",
     )
@@ -99,6 +104,8 @@ destination_access:
     assert template.route_simplicity.same_corridor_return_distance.value == pytest.approx(0.75)
     assert template.destination_access.exemption_radius.value == pytest.approx(0.25)
     assert template.route_flow.penalty_zigzag == -6
+    assert template.distance_targeting.priority is DistancePriority.STRICT
+    assert template.distance_targeting.extension_candidate_limit == 4
 
 
 def test_rejects_unknown_fields(tmp_path: Path) -> None:

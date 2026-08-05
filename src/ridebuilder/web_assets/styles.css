@@ -69,11 +69,14 @@ input:focus, select:focus { border-color: var(--green); box-shadow: 0 0 0 3px rg
 .field-hint { margin: 11px 0 0; color: var(--muted); font-size: 12px; }
 
 .preference-grid { display: grid; grid-template-columns: 1.25fr .75fr; align-items: center; gap: 35px; margin-top: 23px; }
-.range-field > span { display: flex; justify-content: space-between; }
+.range-field > label > span { display: flex; justify-content: space-between; }
 .range-field output { color: var(--green); font-weight: 800; }
 input[type="range"] { min-height: 22px; padding: 0; border: 0; accent-color: var(--green); box-shadow: none; }
 .range-scale { margin-top: -4px; color: #8a9691; font-size: 10px; font-weight: 500; }
 .range-note { display: block; margin-top: 7px; color: var(--muted); font-size: 10px; line-height: 1.4; }
+.distance-fields { display: grid; grid-template-columns: .7fr .7fr 1.2fr; gap: 10px; margin-top: 14px; }
+.distance-fields label > span { font-size: 10px; }
+.distance-fields input, .distance-fields select { min-height: 39px; padding: 8px 9px; font-size: 12px; }
 .toggle-field { display: flex; align-items: center; gap: 11px; cursor: pointer; }
 .toggle-field input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .toggle { position: relative; flex: 0 0 42px; width: 42px; height: 24px; border-radius: 999px; background: #c9d1cd; transition: background .15s; }
@@ -140,7 +143,7 @@ input[type="range"] { min-height: 22px; padding: 0; border: 0; accent-color: var
   main { width: min(100% - 24px, 1220px); padding-top: 35px; }
   .hero h1 { font-size: 40px; }
   .card-heading, .form-actions, .results-heading { align-items: stretch; flex-direction: column; }
-  .field-grid.two, .field-grid.two-one, .preference-grid, .side-panel, .metric-grid { grid-template-columns: 1fr; }
+  .field-grid.two, .field-grid.two-one, .preference-grid, .distance-fields, .side-panel, .metric-grid { grid-template-columns: 1fr; }
   .stop-row { grid-template-columns: 28px 1fr auto; }
   .drag-handle { display: none; }
   .stop-number { grid-row: span 2; }

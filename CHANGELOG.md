@@ -27,3 +27,6 @@
 - Penalize sub-half-mile same-corridor neighborhood diversions and local-street zigzags while
   retaining verified bicycle-facility, safety-bypass, useful-alternative, and destination-access
   exceptions; add corridor-continuity and navigation-simplicity scoring, reports, and map layers.
+- Add Flexible, Balanced, and Strict distance policies, bounded target-aware extensions along
+  verified bicycle corridors, post-route safety/flow gates, and local-page preferred-range
+  controls that correctly override the Bakersfield preset without dropping its corridor data.

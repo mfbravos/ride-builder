@@ -8,7 +8,8 @@ ride templates.
 | `rides/portland_coffee_roulette.yaml` | `pois/portland_coffee.csv` | Automatic theme selection, optimized order, CSV typing |
 | `rides/portland_public_art_loop.json` | `pois/portland_public_art.geojson` | JSON ride template, GeoJSON Feature/Point import |
 | `rides/portland_park_picnic.yaml` | `pois/portland_parks.json` | Fixed selection, optimized order, wrapped JSON POI collection |
-| `rides/bakersfield_hot_chicken.yaml` | `pois/bakersfield_hot_chicken.yaml` | Real fixed itinerary, verified corridor shaping, local-web preset |
+| `rides/bakersfield_hot_chicken.yaml` | `pois/bakersfield_hot_chicken.yaml` | Six-stop hot-chicken itinerary and verified corridor shaping |
+| `rides/bakersfield_spicy_sandwich.yaml` | `pois/bakersfield_hot_chicken.yaml` | Five-stop sandwich itinerary, distance targeting, local-web preset |
 
 Validate them without a provider account:
 

@@ -3,6 +3,7 @@ const stopList = document.querySelector('#stop-list');
 const stopTemplate = document.querySelector('#stop-template');
 const presetInput = document.querySelector('#preset-id');
 let configuration = null;
+let distanceBoundsTouched = false;
 
 function addStop(stop = { name: '', address: '' }) {
   const row = stopTemplate.content.firstElementChild.cloneNode(true);
@@ -45,16 +46,36 @@ function loadPreset() {
   document.querySelector('#start-name').value = preset.startName;
   document.querySelector('#start-address').value = preset.startAddress;
   document.querySelector('#target-miles').value = preset.targetMiles;
+  document.querySelector('#preferred-min-miles').value = preset.preferredMinimumMiles;
+  document.querySelector('#preferred-max-miles').value = preset.preferredMaximumMiles;
+  document.querySelector('#distance-priority').value = preset.distancePriority;
   document.querySelector('#route-shape').value = preset.loop ? 'loop' : 'open';
   document.querySelector('#optimize-order').checked = preset.optimizeOrder;
   stopList.replaceChildren();
   preset.stops.forEach(addStop);
   presetInput.value = preset.id;
-  updateTarget();
+  distanceBoundsTouched = false;
+  updateTarget(false);
+  updateDistancePriorityNote();
 }
 
-function updateTarget() {
-  document.querySelector('#target-output').textContent = `${document.querySelector('#target-miles').value} miles`;
+function updateTarget(syncBounds = true) {
+  const target = Number(document.querySelector('#target-miles').value);
+  document.querySelector('#target-output').textContent = `${target} miles`;
+  if (syncBounds && !distanceBoundsTouched) {
+    document.querySelector('#preferred-min-miles').value = Math.max(3, Math.round(target * 0.9));
+    document.querySelector('#preferred-max-miles').value = Math.round(target * 1.1);
+  }
+}
+
+function updateDistancePriorityNote() {
+  const descriptions = {
+    flexible: 'Flexible treats distance as advisory and keeps route quality first.',
+    balanced: 'Balanced prefers a route inside the range while preserving route quality.',
+    strict: 'Strict requires a route inside the range or reports that no compliant route was found.',
+  };
+  const priority = document.querySelector('#distance-priority').value;
+  document.querySelector('#distance-priority-note').textContent = descriptions[priority];
 }
 
 function requestPayload() {
@@ -67,6 +88,9 @@ function requestPayload() {
       address: row.querySelector('.stop-address').value,
     })),
     target_miles: Number(document.querySelector('#target-miles').value),
+    preferred_minimum_miles: Number(document.querySelector('#preferred-min-miles').value),
+    preferred_maximum_miles: Number(document.querySelector('#preferred-max-miles').value),
+    distance_priority: document.querySelector('#distance-priority').value,
     optimize_order: document.querySelector('#optimize-order').checked,
     loop: document.querySelector('#route-shape').value === 'loop',
     provider: 'graphhopper',
@@ -128,6 +152,10 @@ async function initialize() {
     document.querySelector('#provider-warning').hidden = configuration.providerConfigured;
     document.querySelector('#build-button').disabled = !configuration.providerConfigured;
     document.querySelector('#current-card').hidden = !configuration.currentRouteAvailable;
+    if (configuration.currentRoute) {
+      document.querySelector('#current-route-summary').textContent =
+        `${Number(configuration.currentRoute.distanceMiles).toFixed(2)} miles · ${configuration.currentRoute.stageCount} stages`;
+    }
   } catch (error) {
     showError(error);
   }
@@ -136,7 +164,11 @@ async function initialize() {
 
 document.querySelector('#add-stop').addEventListener('click', () => { addStop(); clearPreset(); });
 document.querySelector('#load-preset').addEventListener('click', loadPreset);
-document.querySelector('#target-miles').addEventListener('input', () => { updateTarget(); clearPreset(); });
+document.querySelector('#target-miles').addEventListener('input', () => updateTarget(true));
+['#preferred-min-miles', '#preferred-max-miles'].forEach(selector => {
+  document.querySelector(selector).addEventListener('input', () => { distanceBoundsTouched = true; });
+});
+document.querySelector('#distance-priority').addEventListener('change', updateDistancePriorityNote);
 ['#ride-name', '#start-name', '#start-address', '#route-shape', '#optimize-order'].forEach(selector => {
   document.querySelector(selector).addEventListener('input', clearPreset);
 });

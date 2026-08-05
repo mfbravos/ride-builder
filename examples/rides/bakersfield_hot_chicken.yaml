@@ -4,6 +4,16 @@ loop: true
 target_distance: 100 km
 preferred_distance_minimum: 58 miles
 preferred_distance_maximum: 66 miles
+distance_targeting:
+  priority: balanced
+  extension_candidate_limit: 4
+  maximum_extension_corridors: 2
+  maximum_extension_ratio: 6
+  minimum_extension_miles: 0.5
+  maximum_low_value_short_diversions: 0
+  maximum_zigzags: 12
+  maximum_repeated_road_percent: 20
+  minimum_bike_infrastructure_percent: 40
 theme: hot-chicken
 poi_selection: fixed
 stop_order: fixed

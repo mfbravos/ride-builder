@@ -5,7 +5,7 @@ from __future__ import annotations
 import statistics
 from typing import Protocol
 
-from ridebuilder.models import RideTemplate, RouteCandidate
+from ridebuilder.models import DistancePriority, RideTemplate, RouteCandidate
 from ridebuilder.scoring.base import CandidateScore, ScoreComponent
 
 
@@ -49,7 +49,12 @@ class CompositeRouteScorer:
 
 class DistanceTargetStrategy:
     def evaluate(self, candidate: RouteCandidate, template: RideTemplate) -> ScoreComponent | None:
-        weight = template.route_scoring.distance_target_weight
+        multiplier = {
+            DistancePriority.FLEXIBLE: 1.0,
+            DistancePriority.BALANCED: 2.0,
+            DistancePriority.STRICT: 4.0,
+        }[template.distance_targeting.priority]
+        weight = template.route_scoring.distance_target_weight * multiplier
         if weight == 0:
             return None
         target_meters = template.target_distance.kilometers * 1000
@@ -73,7 +78,8 @@ class DistanceTargetStrategy:
             weight=weight,
             explanation=(
                 f"{candidate.metrics.distance_meters / 1000:.1f} km versus "
-                f"{target_meters / 1000:.1f} km target"
+                f"{target_meters / 1000:.1f} km target; "
+                f"{template.distance_targeting.priority.value} distance priority"
             ),
         )
 

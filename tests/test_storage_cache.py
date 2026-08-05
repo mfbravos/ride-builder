@@ -158,6 +158,33 @@ def test_cached_provider_reuses_valid_successful_results(tmp_path: Path) -> None
     asyncio.run(exercise())
 
 
+def test_cached_provider_retries_empty_geocoding_results(tmp_path: Path) -> None:
+    class IntermittentGeocoder(CountingProvider):
+        async def geocode(self, query: str, *, limit: int = 5) -> list[GeocodingResult]:
+            self.geocode_calls += 1
+            if self.geocode_calls == 1:
+                return []
+            return [
+                GeocodingResult(
+                    label=query,
+                    coordinate=Coordinate(latitude=35.3, longitude=-119.1),
+                )
+            ][:limit]
+
+    async def exercise() -> None:
+        raw = IntermittentGeocoder()
+        with SQLiteStore(tmp_path / "empty-geocode.sqlite3") as store:
+            provider = CachedRoutingProvider(raw, store)
+
+            assert await provider.geocode("5291 Gosford Rd", limit=1) == []
+            recovered = await provider.geocode("5291 Gosford Rd", limit=1)
+            assert recovered
+            assert await provider.geocode("5291 GOSFORD RD", limit=1) == recovered
+            assert raw.geocode_calls == 2
+
+    asyncio.run(exercise())
+
+
 def test_cached_base_provider_routes_through_individually_cached_stages(tmp_path: Path) -> None:
     requests: list[httpx.Request] = []
 

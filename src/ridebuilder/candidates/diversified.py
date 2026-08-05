@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable, Sequence
-from itertools import pairwise, permutations
+from dataclasses import dataclass
+from itertools import combinations, pairwise, permutations
 
 from ridebuilder.corridors import (
     CorridorError,
@@ -12,14 +13,17 @@ from ridebuilder.corridors import (
     load_corridors,
     select_corridor_waypoints,
     select_full_corridor_waypoints,
+    select_targeted_corridor_extension,
 )
 from ridebuilder.models import (
     POI,
     CandidateStrategy,
     Coordinate,
+    DistancePriority,
     POISelection,
     RideTemplate,
     RouteCandidate,
+    RouteStage,
     RouteWaypoint,
     StagePreference,
     StopOrder,
@@ -39,6 +43,27 @@ from ridebuilder.scoring import CompositeRouteScorer, RouteScorer
 
 class CandidateGenerationError(RuntimeError):
     """No usable candidate set can be generated from the supplied POIs."""
+
+
+_SAFE_EXTENSION_TYPES = {"bike_path", "bike_lane", "scenic_bikeway"}
+
+
+@dataclass(frozen=True)
+class _ExtensionOption:
+    stage: tuple[str, str]
+    corridor: VerifiedCorridor
+    waypoints: tuple[Coordinate, ...]
+    estimated_stage_distance_meters: float
+    added_distance_meters: float
+
+
+@dataclass(frozen=True)
+class _ExtensionPlan:
+    label: str
+    shaping: dict[tuple[str, str], list[Coordinate]]
+    selected: dict[tuple[str, str], list[VerifiedCorridor]]
+    source: RouteCandidate
+    estimated_distance_meters: float
 
 
 class DiversifiedCandidateGenerator:
@@ -79,7 +104,7 @@ class DiversifiedCandidateGenerator:
             raise CandidateGenerationError(f"missing start POI: {template.start}")
         resolved_start = await self._resolve(start)
         if resolved_start is None:
-            raise CandidateGenerationError(f"could not geocode start POI: {template.start}")
+            raise CandidateGenerationError(_geocoding_failure("start POI", start))
 
         if template.poi_selection is POISelection.FIXED:
             selected = await self._fixed_stops(template, poi_by_id)
@@ -157,13 +182,8 @@ class DiversifiedCandidateGenerator:
         if not candidates:
             detail = f"; first failure: {failures[0]}" if failures else ""
             raise CandidateGenerationError(f"no route candidates could be generated{detail}")
-        candidates.sort(
-            key=lambda candidate: (
-                -(candidate.score if candidate.score is not None else -1),
-                abs(candidate.metrics.distance_meters - template.target_distance.kilometers * 1000),
-                candidate.id,
-            )
-        )
+        candidates = _apply_distance_policy(candidates, template)
+        candidates.sort(key=lambda candidate: _candidate_rank_key(candidate, template))
         if len(candidates) < template.candidate_count:
             note = (
                 f"generated {len(candidates)} of {template.candidate_count} requested "
@@ -198,60 +218,93 @@ class DiversifiedCandidateGenerator:
         elif template.out_and_back:
             route_ids.extend(reversed(route_ids[:-1]))
         candidates: list[RouteCandidate] = []
+        base_candidates: dict[CandidateStrategy, RouteCandidate] = {}
+        base_plans: dict[
+            CandidateStrategy,
+            tuple[
+                dict[tuple[str, str], list[Coordinate]],
+                dict[tuple[str, str], list[VerifiedCorridor]],
+            ],
+        ] = {}
         failures: list[str] = []
         for strategy in strategies:
             shaping, selected = _corridor_plan(template, strategy, route_ids, poi_by_id, corridors)
+            base_plans[strategy] = (shaping, selected)
             try:
-                candidate = await self._builder.build(
+                candidate = await self._build_corridor_plan(
                     template,
+                    start,
+                    order,
                     resolved_pois,
-                    self._provider,
-                    profile=RoutingProfile.ROAD,
-                    stage_waypoints=shaping,
+                    strategy.value,
+                    shaping,
+                    selected,
                 )
-                candidate = candidate.model_copy(
-                    update={
-                        "id": _strategy_candidate_id(candidate, strategy, shaping),
-                        "name": template.name,
-                        "strategy": strategy.value,
-                        "waypoints": _route_waypoints(template, start, order),
-                        "notes": [
-                            *candidate.notes,
-                            f"candidate strategy: {strategy.value}",
-                            "selected corridors: "
-                            + (
-                                ", ".join(
-                                    dict.fromkeys(
-                                        corridor.id
-                                        for stage_corridors in selected.values()
-                                        for corridor in stage_corridors
-                                    )
-                                )
-                                or "none"
-                            ),
-                            f"fixed stop order: {', '.join(poi.id for poi in order)}",
-                        ],
-                    }
-                )
-                candidate = analyze_candidate(candidate, template, selected)
-                score = self._scorer.score(candidate, template)
-                candidates.append(
-                    candidate.model_copy(
-                        update={"score": score.overall, "score_components": score.components}
-                    )
-                )
+                candidates.append(candidate)
+                base_candidates[strategy] = candidate
             except (NoRouteError, RouteBuildError, RouteQualityViolation) as exc:
                 failures.append(f"{strategy.value}: {exc}")
         if not candidates:
             detail = f"; first failure: {failures[0]}" if failures else ""
             raise CandidateGenerationError(f"no quality-compliant candidates generated{detail}")
-        candidates.sort(
-            key=lambda candidate: (
-                -(candidate.score if candidate.score is not None else -1),
-                abs(candidate.metrics.distance_meters - template.target_distance.kilometers * 1000),
-                candidate.id,
+
+        targeting = template.distance_targeting
+        if targeting.priority is not DistancePriority.FLEXIBLE:
+            for plan in _corridor_flow_repair_plans(
+                template,
+                base_plans,
+                base_candidates,
+            ):
+                try:
+                    candidate = await self._build_corridor_plan(
+                        template,
+                        start,
+                        order,
+                        resolved_pois,
+                        plan.label,
+                        plan.shaping,
+                        plan.selected,
+                    )
+                    if _extension_is_safe(candidate, plan.source, template):
+                        candidates.append(candidate)
+                    else:
+                        failures.append(f"{plan.label}: failed flow-repair safety gate")
+                except (NoRouteError, RouteBuildError, RouteQualityViolation) as exc:
+                    failures.append(f"{plan.label}: {exc}")
+        if (
+            targeting.priority is not DistancePriority.FLEXIBLE
+            and targeting.extension_candidate_limit > 0
+            and not any(_inside_preferred_range(candidate, template) for candidate in candidates)
+        ):
+            plans = _corridor_extension_plans(
+                template,
+                route_ids,
+                poi_by_id,
+                corridors,
+                base_plans,
+                base_candidates,
             )
-        )
+            for plan in plans:
+                try:
+                    candidate = await self._build_corridor_plan(
+                        template,
+                        start,
+                        order,
+                        resolved_pois,
+                        plan.label,
+                        plan.shaping,
+                        plan.selected,
+                    )
+                    if _extension_is_safe(candidate, plan.source, template):
+                        candidates.append(candidate)
+                    else:
+                        failures.append(f"{plan.label}: failed distance-extension safety gate")
+                except (NoRouteError, RouteBuildError, RouteQualityViolation) as exc:
+                    failures.append(f"{plan.label}: {exc}")
+
+        candidates = _apply_distance_policy(candidates, template)
+        candidates.sort(key=lambda candidate: _candidate_rank_key(candidate, template))
+        candidates = candidates[: template.candidate_count]
         if len(candidates) < template.candidate_count:
             note = (
                 f"generated {len(candidates)} of {template.candidate_count} requested "
@@ -262,6 +315,48 @@ class DiversifiedCandidateGenerator:
                 for candidate in candidates
             ]
         return candidates
+
+    async def _build_corridor_plan(
+        self,
+        template: RideTemplate,
+        start: POI,
+        order: list[POI],
+        resolved_pois: list[POI],
+        label: str,
+        shaping: dict[tuple[str, str], list[Coordinate]],
+        selected: dict[tuple[str, str], list[VerifiedCorridor]],
+    ) -> RouteCandidate:
+        candidate = await self._builder.build(
+            template,
+            resolved_pois,
+            self._provider,
+            profile=RoutingProfile.ROAD,
+            stage_waypoints=shaping,
+        )
+        selected_ids = list(
+            dict.fromkeys(
+                corridor.id for stage_corridors in selected.values() for corridor in stage_corridors
+            )
+        )
+        candidate = candidate.model_copy(
+            update={
+                "id": _strategy_candidate_id(candidate, label, shaping),
+                "name": template.name,
+                "strategy": label,
+                "waypoints": _route_waypoints(template, start, order),
+                "notes": [
+                    *candidate.notes,
+                    f"candidate strategy: {label}",
+                    "selected corridors: " + (", ".join(selected_ids) or "none"),
+                    f"fixed stop order: {', '.join(poi.id for poi in order)}",
+                ],
+            }
+        )
+        candidate = analyze_candidate(candidate, template, selected)
+        score = self._scorer.score(candidate, template)
+        return candidate.model_copy(
+            update={"score": score.overall, "score_components": score.components}
+        )
 
     async def _fixed_stops(self, template: RideTemplate, poi_by_id: dict[str, POI]) -> list[POI]:
         missing = [poi_id for poi_id in template.stops if poi_id not in poi_by_id]
@@ -276,7 +371,7 @@ class DiversifiedCandidateGenerator:
                 raise CandidateGenerationError(f"fixed POI is inactive: {poi.id}")
             resolved_poi = await self._resolve(poi)
             if resolved_poi is None:
-                raise CandidateGenerationError(f"could not geocode fixed POI: {poi.id}")
+                raise CandidateGenerationError(_geocoding_failure("fixed POI", poi))
             resolved.append(resolved_poi)
         return resolved
 
@@ -379,6 +474,14 @@ def _index_pois(pois: list[POI]) -> dict[str, POI]:
             raise CandidateGenerationError(f"duplicate POI ID: {poi.id}")
         indexed[poi.id] = poi
     return indexed
+
+
+def _geocoding_failure(kind: str, poi: POI) -> str:
+    query = poi.address or poi.name
+    return (
+        f"could not geocode {kind} '{poi.name}' ({poi.id}) from {query!r}; "
+        "check the street address or load a saved ride with verified coordinates"
+    )
 
 
 def _matches_theme(poi: POI, theme: str) -> bool:
@@ -520,6 +623,427 @@ def _corridor_plan(
     return shaping, selected
 
 
+def _corridor_flow_repair_plans(
+    template: RideTemplate,
+    base_plans: dict[
+        CandidateStrategy,
+        tuple[
+            dict[tuple[str, str], list[Coordinate]],
+            dict[tuple[str, str], list[VerifiedCorridor]],
+        ],
+    ],
+    base_candidates: dict[CandidateStrategy, RouteCandidate],
+) -> list[_ExtensionPlan]:
+    """Replace confusing stages with cleaner verified-corridor stages from other candidates."""
+
+    target = template.target_distance.kilometers * 1000
+    maximum = (
+        template.constraints.maximum_distance.kilometers * 1000
+        if template.constraints.maximum_distance is not None
+        else float("inf")
+    )
+    source_order = (
+        CandidateStrategy.DISTANCE_TARGET,
+        CandidateStrategy.BIKE_INFRASTRUCTURE,
+        CandidateStrategy.BALANCED,
+        CandidateStrategy.SCENIC,
+        CandidateStrategy.LOW_STRESS,
+    )
+    ranked: list[tuple[tuple[float, float, str], _ExtensionPlan]] = []
+    seen: set[tuple[tuple[str, str, tuple[tuple[float, float], ...]], ...]] = set()
+    for source_strategy in source_order:
+        source = base_candidates.get(source_strategy)
+        source_plan = base_plans.get(source_strategy)
+        if source is None or source_plan is None:
+            continue
+        shaping = {stage: list(points) for stage, points in source_plan[0].items()}
+        selected = {
+            stage: list(stage_corridors) for stage, stage_corridors in source_plan[1].items()
+        }
+        estimated = source.metrics.distance_meters
+        improvements = 0
+        for source_stage in source.stages:
+            stage_key = (source_stage.from_poi_id, source_stage.to_poi_id)
+            source_cost = _stage_navigation_cost(source_stage)
+            source_quality = source_stage.quality
+            if source_quality is None or (
+                source_quality.low_value_short_diversion_count
+                <= template.distance_targeting.maximum_low_value_short_diversions
+                and source_quality.zigzag_count
+                < max(3, template.distance_targeting.maximum_zigzags // 3)
+            ):
+                continue
+            alternatives: list[
+                tuple[
+                    tuple[int, int, int, float],
+                    RouteCandidate,
+                    dict[tuple[str, str], list[Coordinate]],
+                    dict[tuple[str, str], list[VerifiedCorridor]],
+                ]
+            ] = []
+            for alternative_strategy, alternative in base_candidates.items():
+                if alternative_strategy is source_strategy:
+                    continue
+                alternative_plan = base_plans.get(alternative_strategy)
+                if alternative_plan is None:
+                    continue
+                alternative_stage = next(
+                    (
+                        stage
+                        for stage in alternative.stages
+                        if (stage.from_poi_id, stage.to_poi_id) == stage_key
+                    ),
+                    None,
+                )
+                stage_corridors = alternative_plan[1].get(stage_key, [])
+                if alternative_stage is None or not any(
+                    corridor.type in _SAFE_EXTENSION_TYPES for corridor in stage_corridors
+                ):
+                    continue
+                alternative_cost = _stage_navigation_cost(alternative_stage)
+                if alternative_cost >= source_cost:
+                    continue
+                alternatives.append(
+                    (alternative_cost, alternative, alternative_plan[0], alternative_plan[1])
+                )
+            if not alternatives:
+                continue
+            _, alternative, alternative_shaping, alternative_selected = min(
+                alternatives,
+                key=lambda item: (
+                    item[0],
+                    abs(
+                        estimated
+                        - source_stage.metrics.distance_meters
+                        + _candidate_stage(item[1], stage_key).metrics.distance_meters
+                        - target
+                    ),
+                    item[1].id,
+                ),
+            )
+            alternative_stage = _candidate_stage(alternative, stage_key)
+            if stage_key in alternative_shaping:
+                shaping[stage_key] = list(alternative_shaping[stage_key])
+            else:
+                shaping.pop(stage_key, None)
+            if stage_key in alternative_selected:
+                selected[stage_key] = list(alternative_selected[stage_key])
+            else:
+                selected.pop(stage_key, None)
+            estimated += (
+                alternative_stage.metrics.distance_meters - source_stage.metrics.distance_meters
+            )
+            improvements += 1
+        if improvements == 0 or estimated > maximum:
+            continue
+        signature = _shaping_signature(shaping)
+        if signature in seen:
+            continue
+        seen.add(signature)
+        label = f"corridor_flow_repair_{source_strategy.value}"
+        repair_plan = _ExtensionPlan(
+            label=label,
+            shaping=shaping,
+            selected=selected,
+            source=source,
+            estimated_distance_meters=estimated,
+        )
+        ranked.append(
+            (
+                (_distance_band_gap(estimated, template), abs(estimated - target), label),
+                repair_plan,
+            )
+        )
+    ranked.sort(key=lambda item: item[0])
+    return [plan for _, plan in ranked[:2]]
+
+
+def _stage_navigation_cost(stage: RouteStage) -> tuple[int, int, int, float]:
+    quality = stage.quality
+    if quality is None:
+        return (1_000_000, 1_000_000, 1_000_000, float("inf"))
+    return (
+        quality.low_value_short_diversion_count,
+        quality.zigzag_count,
+        quality.turns_within_0_2_miles,
+        -quality.bike_infrastructure_percent
+        if quality.bike_infrastructure_percent is not None
+        else 0,
+    )
+
+
+def _candidate_stage(candidate: RouteCandidate, stage_key: tuple[str, str]) -> RouteStage:
+    return next(
+        stage for stage in candidate.stages if (stage.from_poi_id, stage.to_poi_id) == stage_key
+    )
+
+
+def _corridor_extension_plans(
+    template: RideTemplate,
+    route_ids: list[str],
+    pois: dict[str, POI],
+    corridors: dict[str, VerifiedCorridor],
+    base_plans: dict[
+        CandidateStrategy,
+        tuple[
+            dict[tuple[str, str], list[Coordinate]],
+            dict[tuple[str, str], list[VerifiedCorridor]],
+        ],
+    ],
+    base_candidates: dict[CandidateStrategy, RouteCandidate],
+) -> list[_ExtensionPlan]:
+    preferred_minimum = template.preferred_distance_minimum
+    preferred_maximum = template.preferred_distance_maximum
+    if preferred_minimum is None or preferred_maximum is None:
+        return []
+    target_meters = template.target_distance.kilometers * 1000
+    minimum_added = template.distance_targeting.minimum_extension_miles * 1609.344
+    source_order = (
+        CandidateStrategy.BIKE_INFRASTRUCTURE,
+        CandidateStrategy.DISTANCE_TARGET,
+        CandidateStrategy.BALANCED,
+        CandidateStrategy.SCENIC,
+        CandidateStrategy.LOW_STRESS,
+    )
+    ranked_plans: list[tuple[tuple[float, float, int, str], _ExtensionPlan]] = []
+    seen: set[tuple[tuple[str, str, tuple[tuple[float, float], ...]], ...]] = set()
+    for strategy in source_order:
+        source = base_candidates.get(strategy)
+        base_plan = base_plans.get(strategy)
+        if source is None or base_plan is None or source.metrics.distance_meters >= target_meters:
+            continue
+        options = _extension_options(
+            template,
+            route_ids,
+            pois,
+            corridors,
+            source,
+            base_plan[0],
+        )
+        maximum = min(template.distance_targeting.maximum_extension_corridors, len(options))
+        for count in range(1, maximum + 1):
+            for chosen in combinations(options, count):
+                stages = [option.stage for option in chosen]
+                corridor_ids = [option.corridor.id for option in chosen]
+                if len(stages) != len(set(stages)) or len(corridor_ids) != len(set(corridor_ids)):
+                    continue
+                estimated = source.metrics.distance_meters + sum(
+                    option.added_distance_meters for option in chosen
+                )
+                if estimated - source.metrics.distance_meters < minimum_added:
+                    continue
+                if estimated > preferred_maximum.kilometers * 1000 * 1.2:
+                    continue
+                shaping = {stage: list(points) for stage, points in base_plan[0].items()}
+                selected = {
+                    stage: list(stage_corridors) for stage, stage_corridors in base_plan[1].items()
+                }
+                for option in chosen:
+                    shaping[option.stage] = list(option.waypoints)
+                    selected[option.stage] = [option.corridor]
+                signature = _shaping_signature(shaping)
+                if signature in seen:
+                    continue
+                seen.add(signature)
+                gap = _distance_band_gap(estimated, template)
+                corridor_label = "-".join(option.corridor.id for option in chosen)
+                label = f"corridor_extension_{strategy.value}_{corridor_label}"
+                plan = _ExtensionPlan(
+                    label=label,
+                    shaping=shaping,
+                    selected=selected,
+                    source=source,
+                    estimated_distance_meters=estimated,
+                )
+                ranked_plans.append(
+                    (
+                        (gap, abs(estimated - target_meters), count, label),
+                        plan,
+                    )
+                )
+    ranked_plans.sort(key=lambda item: item[0])
+    limit = template.distance_targeting.extension_candidate_limit
+    return [plan for _, plan in ranked_plans[:limit]]
+
+
+def _extension_options(
+    template: RideTemplate,
+    route_ids: list[str],
+    pois: dict[str, POI],
+    corridors: dict[str, VerifiedCorridor],
+    source: RouteCandidate,
+    base_shaping: dict[tuple[str, str], list[Coordinate]],
+) -> list[_ExtensionOption]:
+    target_meters = template.target_distance.kilometers * 1000
+    desired_added = max(0.0, target_meters - source.metrics.distance_meters)
+    minimum_added = template.distance_targeting.minimum_extension_miles * 1609.344
+    stages = {(stage.from_poi_id, stage.to_poi_id): stage for stage in source.stages}
+    preferences: dict[tuple[str, str], list[StagePreference]] = {}
+    for preference in template.stages:
+        preferences.setdefault((preference.from_poi_id, preference.to_poi_id), []).append(
+            preference
+        )
+    options: list[_ExtensionOption] = []
+    for stage_key in pairwise(route_ids):
+        source_stage = stages.get(stage_key)
+        if source_stage is None:
+            continue
+        start = _required_coordinate(pois[stage_key[0]])
+        end = _required_coordinate(pois[stage_key[1]])
+        for preference in preferences.get(stage_key, []):
+            for corridor_id in preference.preferred_corridors:
+                corridor = corridors[corridor_id]
+                if corridor.type not in _SAFE_EXTENSION_TYPES:
+                    continue
+                maximum_points = max(2, min(preference.maximum_shaping_points or 4, 4))
+                choice = select_targeted_corridor_extension(
+                    corridor,
+                    start,
+                    end,
+                    target_stage_distance_meters=(
+                        source_stage.metrics.distance_meters + desired_added
+                    ),
+                    maximum_points=maximum_points,
+                    maximum_detour_ratio=template.distance_targeting.maximum_extension_ratio,
+                )
+                if choice is None:
+                    continue
+                waypoints, _, estimated_stage_distance = choice
+                added = estimated_stage_distance - source_stage.metrics.distance_meters
+                if added < minimum_added:
+                    continue
+                if _coordinate_signature(waypoints) == _coordinate_signature(
+                    base_shaping.get(stage_key, [])
+                ):
+                    continue
+                options.append(
+                    _ExtensionOption(
+                        stage=stage_key,
+                        corridor=corridor,
+                        waypoints=tuple(waypoints),
+                        estimated_stage_distance_meters=estimated_stage_distance,
+                        added_distance_meters=added,
+                    )
+                )
+    options.sort(
+        key=lambda option: (
+            abs(option.added_distance_meters - desired_added),
+            option.corridor.id,
+            option.stage,
+        )
+    )
+    return options
+
+
+def _extension_is_safe(
+    candidate: RouteCandidate, source: RouteCandidate, template: RideTemplate
+) -> bool:
+    quality = candidate.quality
+    source_quality = source.quality
+    if quality is None or source_quality is None:
+        return False
+    targeting = template.distance_targeting
+    minimum_added = targeting.minimum_extension_miles * 1609.344
+    if candidate.metrics.distance_meters - source.metrics.distance_meters < minimum_added:
+        return False
+    if quality.low_value_short_diversion_count > min(
+        targeting.maximum_low_value_short_diversions,
+        source_quality.low_value_short_diversion_count,
+    ):
+        return False
+    if quality.zigzag_count > targeting.maximum_zigzags:
+        return False
+    candidate_miles = candidate.metrics.distance_meters / 1609.344
+    source_miles = source.metrics.distance_meters / 1609.344
+    candidate_zigzag_density = quality.zigzag_count / max(candidate_miles, 0.001)
+    source_zigzag_density = source_quality.zigzag_count / max(source_miles, 0.001)
+    if candidate_zigzag_density > source_zigzag_density:
+        return False
+    if quality.repeated_edge_percent > targeting.maximum_repeated_road_percent:
+        return False
+    minimum_bike = targeting.minimum_bike_infrastructure_percent
+    if (
+        minimum_bike is not None
+        and quality.bike_infrastructure_percent is not None
+        and quality.bike_infrastructure_percent < minimum_bike
+    ):
+        return False
+    if (
+        quality.major_road_percent is not None
+        and quality.major_road_percent > template.quality_limits.max_major_arterial_percent
+    ):
+        return False
+    return not quality.disconnected and not quality.straight_line_fallback
+
+
+def _apply_distance_policy(
+    candidates: list[RouteCandidate], template: RideTemplate
+) -> list[RouteCandidate]:
+    if template.distance_targeting.priority is not DistancePriority.STRICT:
+        return candidates
+    in_range = [
+        candidate for candidate in candidates if _inside_preferred_range(candidate, template)
+    ]
+    if in_range:
+        return in_range
+    closest = min(
+        candidates,
+        key=lambda candidate: _distance_band_gap(candidate.metrics.distance_meters, template),
+    )
+    raise CandidateGenerationError(
+        "strict distance priority found no route inside the preferred range; "
+        f"closest candidate was {closest.metrics.distance_meters / 1609.344:.2f} mi"
+    )
+
+
+def _candidate_rank_key(
+    candidate: RouteCandidate, template: RideTemplate
+) -> tuple[int, float, float, str]:
+    band_rank = (
+        0
+        if template.distance_targeting.priority is DistancePriority.FLEXIBLE
+        or _inside_preferred_range(candidate, template)
+        else 1
+    )
+    return (
+        band_rank,
+        -(candidate.score if candidate.score is not None else -1),
+        abs(candidate.metrics.distance_meters - template.target_distance.kilometers * 1000),
+        candidate.id,
+    )
+
+
+def _inside_preferred_range(candidate: RouteCandidate, template: RideTemplate) -> bool:
+    return _distance_band_gap(candidate.metrics.distance_meters, template) == 0
+
+
+def _distance_band_gap(distance_meters: float, template: RideTemplate) -> float:
+    minimum = template.preferred_distance_minimum
+    maximum = template.preferred_distance_maximum
+    if minimum is None or maximum is None:
+        return float("inf")
+    low = minimum.kilometers * 1000
+    high = maximum.kilometers * 1000
+    if distance_meters < low:
+        return low - distance_meters
+    if distance_meters > high:
+        return distance_meters - high
+    return 0.0
+
+
+def _shaping_signature(
+    shaping: dict[tuple[str, str], list[Coordinate]],
+) -> tuple[tuple[str, str, tuple[tuple[float, float], ...]], ...]:
+    return tuple(
+        (stage[0], stage[1], _coordinate_signature(points))
+        for stage, points in sorted(shaping.items())
+    )
+
+
+def _coordinate_signature(points: Sequence[Coordinate]) -> tuple[tuple[float, float], ...]:
+    return tuple((round(point.latitude, 6), round(point.longitude, 6)) for point in points)
+
+
 def _route_waypoints(template: RideTemplate, start: POI, order: list[POI]) -> list[RouteWaypoint]:
     route = [start, *order]
     waypoints = [
@@ -549,15 +1073,16 @@ def _route_waypoints(template: RideTemplate, start: POI, order: list[POI]) -> li
 
 def _strategy_candidate_id(
     candidate: RouteCandidate,
-    strategy: CandidateStrategy,
+    strategy: CandidateStrategy | str,
     shaping: dict[tuple[str, str], list[Coordinate]],
 ) -> str:
+    strategy_name = strategy.value if isinstance(strategy, CandidateStrategy) else strategy
     coordinates = [
         f"{point.latitude:.6f},{point.longitude:.6f}"
         for key in sorted(shaping)
         for point in shaping[key]
     ]
     digest = hashlib.sha256(
-        "|".join([candidate.id, strategy.value, *coordinates]).encode()
+        "|".join([candidate.id, strategy_name, *coordinates]).encode()
     ).hexdigest()[:10]
-    return f"{candidate.provider}-{strategy.value}-{digest}"
+    return f"{candidate.provider}-{strategy_name}-{digest}"
