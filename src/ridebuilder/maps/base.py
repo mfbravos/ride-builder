@@ -13,4 +13,6 @@ class MapGenerator(Protocol):
         candidates: list[RouteCandidate],
         pois: list[POI],
         destination: Path,
+        *,
+        comparison: bool = True,
     ) -> Path: ...

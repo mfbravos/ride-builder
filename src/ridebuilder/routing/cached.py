@@ -39,7 +39,7 @@ class AsyncRateLimiter:
 
 
 class CachedRoutingProvider:
-    """Decorate a provider with durable successful-result caching and throttling."""
+    """Decorate a provider with durable result caching and throttling."""
 
     def __init__(
         self,
@@ -47,14 +47,16 @@ class CachedRoutingProvider:
         cache: CacheStore,
         *,
         geocode_ttl_seconds: float = 30 * 24 * 60 * 60,
+        geocode_negative_ttl_seconds: float = 60,
         route_ttl_seconds: float = 7 * 24 * 60 * 60,
         rate_limiter: AsyncRateLimiter | None = None,
     ) -> None:
-        if geocode_ttl_seconds <= 0 or route_ttl_seconds <= 0:
+        if geocode_ttl_seconds <= 0 or geocode_negative_ttl_seconds <= 0 or route_ttl_seconds <= 0:
             raise ValueError("cache TTLs must be positive")
         self._provider = provider
         self._cache = cache
         self._geocode_ttl = geocode_ttl_seconds
+        self._geocode_negative_ttl = geocode_negative_ttl_seconds
         self._route_ttl = route_ttl_seconds
         self._rate_limiter = rate_limiter
 
@@ -70,20 +72,19 @@ class CachedRoutingProvider:
         normalized_query = query.strip()
         key = _cache_key({"query": normalized_query.casefold(), "limit": limit})
         cached = self._cache.get_cache(f"geocode:{self.name}", key)
-        if isinstance(cached, list) and cached:
+        if isinstance(cached, list):
             try:
                 return [GeocodingResult.model_validate(item) for item in cached]
             except (TypeError, ValidationError, ValueError):
                 pass
         await self._acquire()
         results = await self._provider.geocode(normalized_query, limit=limit)
-        if results:
-            self._cache.set_cache(
-                f"geocode:{self.name}",
-                key,
-                [result.model_dump(mode="json") for result in results],
-                ttl_seconds=self._geocode_ttl,
-            )
+        self._cache.set_cache(
+            f"geocode:{self.name}",
+            key,
+            [result.model_dump(mode="json") for result in results],
+            ttl_seconds=(self._geocode_ttl if results else self._geocode_negative_ttl),
+        )
         return results
 
     async def route(

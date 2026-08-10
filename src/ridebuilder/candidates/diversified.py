@@ -15,6 +15,7 @@ from ridebuilder.corridors import (
     select_full_corridor_waypoints,
     select_targeted_corridor_extension,
 )
+from ridebuilder.geometry import route_candidate_geometry_equivalent
 from ridebuilder.models import (
     POI,
     CandidateStrategy,
@@ -139,6 +140,7 @@ class DiversifiedCandidateGenerator:
             )
         specifications = [(order, profile) for profile in self._profiles for order in orders]
         candidates: list[RouteCandidate] = []
+        seen_geometry: list[RouteCandidate] = []
         failures: list[str] = []
         for order, profile in specifications:
             if len(candidates) >= template.candidate_count:
@@ -154,9 +156,16 @@ class DiversifiedCandidateGenerator:
                 candidate = await self._builder.build(
                     variant, resolved_pois, self._provider, profile=profile
                 )
-            except (NoRouteError, RouteBuildError) as exc:
+                candidate = analyze_candidate(candidate, template)
+            except (NoRouteError, RouteBuildError, RouteQualityViolation) as exc:
                 failures.append(str(exc))
                 continue
+            if any(
+                route_candidate_geometry_equivalent(candidate, existing)
+                for existing in seen_geometry
+            ):
+                continue
+            seen_geometry.append(candidate)
             score = self._scorer.score(candidate, template)
             notes = [
                 *candidate.notes,
@@ -304,11 +313,12 @@ class DiversifiedCandidateGenerator:
 
         candidates = _apply_distance_policy(candidates, template)
         candidates.sort(key=lambda candidate: _candidate_rank_key(candidate, template))
+        candidates = _deduplicate_geometry_candidates(candidates)
         candidates = candidates[: template.candidate_count]
         if len(candidates) < template.candidate_count:
             note = (
                 f"generated {len(candidates)} of {template.candidate_count} requested "
-                "quality-compliant candidates"
+                "distinct quality-compliant candidates"
             )
             candidates = [
                 candidate.model_copy(update={"notes": [*candidate.notes, note]})
@@ -1041,7 +1051,24 @@ def _shaping_signature(
 
 
 def _coordinate_signature(points: Sequence[Coordinate]) -> tuple[tuple[float, float], ...]:
-    return tuple((round(point.latitude, 6), round(point.longitude, 6)) for point in points)
+    signature: list[tuple[float, float]] = []
+    for point in points:
+        coordinate = (round(point.latitude, 6), round(point.longitude, 6))
+        if not signature or signature[-1] != coordinate:
+            signature.append(coordinate)
+    return tuple(signature)
+
+
+def _deduplicate_geometry_candidates(
+    candidates: list[RouteCandidate],
+) -> list[RouteCandidate]:
+    """Preserve ranked generation order while removing identical routed geometry."""
+    distinct: list[RouteCandidate] = []
+    for candidate in candidates:
+        if any(route_candidate_geometry_equivalent(candidate, existing) for existing in distinct):
+            continue
+        distinct.append(candidate)
+    return distinct
 
 
 def _route_waypoints(template: RideTemplate, start: POI, order: list[POI]) -> list[RouteWaypoint]:

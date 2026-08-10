@@ -69,7 +69,16 @@
             </label>
             <label>
               <span>Street address</span>
-              <input id="start-address" placeholder="7400 Quailwood Dr, Bakersfield, CA" maxlength="300" required autocomplete="street-address">
+              <input id="start-address" class="address-input" placeholder="Start typing an address…" maxlength="300" required autocomplete="off" spellcheck="false">
+            </label>
+          </div>
+          <div class="address-search-settings">
+            <label class="address-provider-option">
+              <input id="address-provider-fallback" type="checkbox" checked>
+              <span>
+                <strong>Use GraphHopper to find more addresses</strong>
+                <small id="address-provider-note">Saved local addresses are checked first. If needed, partial address text is sent to GraphHopper after you pause typing.</small>
+              </span>
             </label>
           </div>
         </fieldset>
@@ -120,10 +129,28 @@
           </div>
         </fieldset>
 
+        <section id="location-confirmation" class="location-confirmation" hidden aria-labelledby="location-heading">
+          <div class="confirmation-heading">
+            <div>
+              <p class="step-label">Check before routing</p>
+              <h3 id="location-heading">Are these pins in the right places?</h3>
+              <p>Adjust a latitude or longitude if a pin landed on the wrong entrance. Address changes require another location check.</p>
+            </div>
+            <button class="text-button" type="button" id="edit-addresses">Edit addresses</button>
+          </div>
+          <div class="location-layout">
+            <div id="location-list" class="location-list"></div>
+            <div class="location-map">
+              <svg id="location-map" viewBox="0 0 640 420" role="group" aria-label="Draggable location pin preview"></svg>
+              <p>Drag a pin or use its arrow keys · approximate layout</p>
+            </div>
+          </div>
+        </section>
+
         <input id="preset-id" type="hidden">
         <div class="form-actions">
           <p><span class="status-dot"></span> GraphHopper bicycle routing</p>
-          <button class="button primary" id="build-button" type="submit">Build my ride <span aria-hidden="true">→</span></button>
+          <button class="button primary" id="build-button" type="submit"><span id="build-button-label">Review locations</span> <span aria-hidden="true">→</span></button>
         </div>
       </form>
 
@@ -139,7 +166,14 @@
         </section>
         <section class="privacy-card">
           <span aria-hidden="true">⌂</span>
-          <div><strong>Runs locally</strong><p>Your form stays on this computer. Addresses are sent only to the selected routing provider.</p></div>
+          <div><strong>Runs locally</strong><p>Your form and saved rides stay here. With provider search enabled, partial address text is sent to GraphHopper only after local matches are checked.</p></div>
+        </section>
+        <section class="history-card" aria-labelledby="history-heading">
+          <div class="history-heading">
+            <div><p class="step-label">Saved locally</p><h2 id="history-heading">Recent rides</h2></div>
+            <button class="text-button" type="button" id="refresh-history" aria-label="Refresh recent rides">Refresh</button>
+          </div>
+          <div id="ride-history" class="ride-history" aria-live="polite"><p class="empty-state">No saved rides yet.</p></div>
         </section>
       </aside>
     </div>
@@ -151,17 +185,34 @@
 
     <section id="results" class="results" hidden>
       <div class="results-heading">
-        <div><p class="eyebrow">Ride ready</p><h2 id="result-name">Your adventure</h2></div>
+        <div><p class="eyebrow">Choose your ride</p><h2 id="result-name">Your adventure</h2><p class="result-intro">Compare the tradeoffs, select a route, then export only the one you want.</p></div>
         <div class="download-actions" id="downloads"></div>
       </div>
+      <div id="route-options" class="route-options" role="radiogroup" aria-label="Route alternatives"></div>
       <div class="metric-grid">
         <article><span>Distance</span><strong id="metric-distance">—</strong></article>
+        <article><span>Climbing</span><strong id="metric-climbing">—</strong></article>
         <article><span>Route score</span><strong id="metric-score">—</strong></article>
         <article><span>Bike infrastructure</span><strong id="metric-bike">—</strong></article>
         <article><span>Major roads</span><strong id="metric-major">—</strong></article>
+        <article><span>Repeated roads</span><strong id="metric-repeated">—</strong></article>
+        <article><span>Zigzags</span><strong id="metric-zigzags">—</strong></article>
+      </div>
+      <div class="map-toolbar">
+        <div><strong id="map-view-title">Selected route</strong><span id="map-view-description">Warning overlays are shown in red.</span></div>
+        <button class="button secondary compact" type="button" id="comparison-map-toggle" hidden>Compare all route layers</button>
       </div>
       <div class="map-shell"><iframe id="result-map" title="Interactive bicycle route map"></iframe></div>
+      <section class="stage-review" aria-labelledby="stage-review-heading">
+        <div class="stage-review-heading">
+          <div><p class="step-label">Inspect the details</p><h3 id="stage-review-heading">Stage-by-stage warnings</h3></div>
+          <p>Don’t like a section? Ask the builder to find a different way between those two stops.</p>
+        </div>
+        <div id="stage-list" class="stage-list"></div>
+      </section>
     </section>
+
+    <div id="status-toast" class="status-toast" role="status" aria-live="polite" hidden></div>
 
     <section id="error-card" class="alert error error-card" hidden aria-live="assertive">
       <strong>We couldn’t build that ride.</strong><p id="error-message"></p>
@@ -173,7 +224,7 @@
       <span class="drag-handle" aria-hidden="true">⋮⋮</span>
       <span class="stop-number"></span>
       <label><span>Stop name</span><input class="stop-name" maxlength="120" required></label>
-      <label><span>Street address</span><input class="stop-address" maxlength="300" required autocomplete="street-address"></label>
+      <label><span>Street address</span><input class="stop-address address-input" placeholder="Start typing an address…" maxlength="300" required autocomplete="off" spellcheck="false"></label>
       <div class="row-actions">
         <button type="button" class="icon-button move-up" title="Move stop up" aria-label="Move stop up">↑</button>
         <button type="button" class="icon-button move-down" title="Move stop down" aria-label="Move stop down">↓</button>

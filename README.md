@@ -19,10 +19,40 @@ ridebuilder web
 ```
 
 Open <http://127.0.0.1:8765> if the browser does not open automatically. The page provides a
-guided start/stops form, a checked-in Bakersfield preset, build status, an embedded interactive
-map, GPX/JSON/GeoJSON/CSV downloads, explicit preferred minimum/maximum mileage, and Flexible,
-Balanced, or Strict distance priority. Press `Ctrl+C` in the terminal to stop it. Use
+guided start/stops form, a checked-in Bakersfield preset, explicit preferred minimum/maximum
+mileage, and Flexible, Balanced, or Strict distance priority. Start typing a place name or street
+address to get keyboard-accessible suggestions. Known Bakersfield stops are matched immediately
+from the local catalog; other searches use GraphHopper and its persistent cache. Selecting a
+suggestion reuses its coordinates instead of geocoding the same place again, and selecting a
+known stop also fills an empty stop-name field. Before routing, the page shows every resolved
+coordinate for confirmation. Pins can be dragged (or adjusted with the coordinate fields and
+keyboard) so a restaurant, trailhead, or park entrance can be corrected before provider quota is
+spent on route alternatives.
+
+Every preset and custom build receives the same geometry and provider-metadata quality analysis.
+After a build, the page presents only geometry-distinct alternatives and assigns explanatory
+Safer, Balanced, and Distance badges where those roles are supported by the generated results.
+The labels describe measured tradeoffs among the available candidates; they are not safety
+certifications. Any remaining genuinely different candidates stay available under their
+generation-strategy names, while duplicate paths never become cosmetic choices. Selecting an
+option updates its map, route metrics, stage-by-stage warnings, and downloads. **Avoid this
+stage** searches every stage of each existing candidate, including reordered stops, and switches
+only when the warned segment's geometry overlap and measured exposure materially improve; when
+no such candidate exists, the page says so instead of claiming it created a safer reroute.
+
+Completed builds and the selected candidate are retained in local ride history and can be reopened
+after restarting the server. Each candidate
+has universal, Ride with GPS, Garmin-compatible, Komoot, and staged GPX downloads, plus JSON,
+GeoJSON, CSV, a map, and route notes. Press `Ctrl+C` in the terminal to stop the server. Use
 `ridebuilder web --no-open --port 9000` to choose a different local port.
+
+The interface and ride history stay on this computer, but autocomplete text, addresses, and
+confirmed coordinates are sent to the selected geocoding/routing provider when a local or cached
+match is unavailable. Provider credentials remain server-side. The server accepts only loopback
+Host values and same-origin JSON writes. Generated
+routes are planning aids, not safety approvals: inspect every warning and
+the complete route against current traffic, closures, construction, access rules, and riding
+conditions before riding.
 
 ## Requirements
 
@@ -100,6 +130,7 @@ ridebuilder export-route winner.json advanced.gpx --profile advanced_route
 `universal`, `ride_with_gps`, and `komoot` all use one merged track and no route element.
 `staged` keeps one track segment per stage for analysis. `advanced_route` includes a route
 element, but populates it with the full routed geometry and runs sparse-route validation first.
+The local Garmin download uses the same conservative merged-track structure as `universal`.
 Adapter tests use mocked HTTP transports and do not consume provider quota.
 
 ## Phase 3 API
@@ -139,6 +170,10 @@ The map uses toggleable candidates, distinct stage colors, numbered POI markers,
 corridor overlays, highlighted major/repeated/suspicious segments, and a quality summary panel.
 Folium is kept in the `phase3` extra so routing-only installations do not pull in its
 visualization stack.
+
+The local page builds the same normalized candidates. It does not create cosmetic alternatives:
+duplicate geometry is collapsed before route choices are labeled, and every displayed metric,
+warning, map, and export comes from the selected candidate itself.
 
 ## Quality-aware fixed routes
 
@@ -276,8 +311,11 @@ ridebuilder build \
 ```
 
 Pass `--baseline path/to/winner.json` to generate `baseline_comparison.md`. Every build also
-writes `route_decisions.md`, the five ranked normalized candidates, an interactive comparison
-map, and the winner in GPX, JSON, GeoJSON, and CSV.
+writes `route_decisions.md`, up to the requested number of geometry-distinct ranked candidates,
+an interactive comparison map, and the winner in GPX, JSON, GeoJSON, and CSV. Each candidate has
+its own directory under `alternatives/` with its map, notes, normalized data, and universal,
+Ride with GPS, Garmin-compatible, Komoot, and staged GPX files. The local page points downloads
+at the currently selected candidate rather than silently exporting the score-ranked winner.
 
 Use `ORS_API_KEY` (or `OPENROUTESERVICE_API_KEY`) with `--provider openrouteservice`.
 Valhalla can run without a key; pass `--nominatim-user-agent 'your-app/contact'` only when POIs

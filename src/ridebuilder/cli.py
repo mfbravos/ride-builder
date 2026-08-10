@@ -303,10 +303,51 @@ def _write_build_artifacts(
         gpx_options=template.gpx,
         gpx_profiles=template.gpx_profiles,
     )
+    universal_exporter = RouteFileExporter(
+        gpx_profile=GPXProfile.UNIVERSAL,
+        gpx_options=template.gpx,
+        gpx_profiles=template.gpx_profiles,
+    )
     artifacts: list[tuple[str, Path]] = []
     for rank, candidate in enumerate(candidates, start=1):
         path = exporter.export(candidate, output / "candidates" / f"{rank:02d}-{candidate.id}.json")
         artifacts.append(("candidate-json", path))
+        alternative_root = output / "alternatives" / candidate.id
+        for suffix in (".gpx", ".json", ".geojson", ".csv"):
+            alternative_path = (universal_exporter if suffix == ".gpx" else exporter).export(
+                candidate, alternative_root / f"route{suffix}"
+            )
+            artifacts.append((f"alternative-{suffix.removeprefix('.')}", alternative_path))
+        profile_exports = {
+            "route-ride-with-gps.gpx": GPXProfile.RIDE_WITH_GPS,
+            "route-garmin.gpx": GPXProfile.UNIVERSAL,
+            "route-komoot.gpx": GPXProfile.KOMOOT,
+            "route-staged.gpx": GPXProfile.STAGED,
+        }
+        for filename, profile in profile_exports.items():
+            profile_exporter = RouteFileExporter(
+                gpx_profile=profile,
+                gpx_options=template.gpx,
+                gpx_profiles=template.gpx_profiles,
+            )
+            profile_path = profile_exporter.export(candidate, alternative_root / filename)
+            artifacts.append((f"alternative-gpx-{profile.value}", profile_path))
+        if include_map:
+            alternative_map = FoliumMapGenerator().render(
+                template,
+                [candidate],
+                pois,
+                alternative_root / "route.html",
+                comparison=False,
+            )
+            artifacts.append(("alternative-map", alternative_map))
+        alternative_notes = RouteDecisionReportGenerator().render(template, [candidate], pois)
+        alternative_notes_path = atomic_write_text(
+            alternative_root / "route-notes.md",
+            alternative_notes,
+            format_name="Markdown",
+        )
+        artifacts.append(("alternative-route-notes", alternative_notes_path))
 
     winner = candidates[0]
     for suffix in (".gpx", ".json", ".geojson", ".csv"):

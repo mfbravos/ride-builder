@@ -11,13 +11,7 @@ class MarkdownReportGenerator:
     def render(self, template: RideTemplate, candidates: list[RouteCandidate]) -> str:
         if not candidates:
             raise ValueError("at least one candidate is required")
-        ranked = sorted(
-            candidates,
-            key=lambda candidate: (
-                -(candidate.score if candidate.score is not None else -1),
-                candidate.id,
-            ),
-        )
+        ranked = list(candidates)
         lines = [
             f"# {_escape(template.name)} — Route Candidates",
             "",

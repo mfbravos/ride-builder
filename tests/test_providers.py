@@ -137,6 +137,49 @@ def test_graphhopper_free_mode_uses_bike_without_flexible_custom_model() -> None
     assert "ch.disable" not in observed[0].url.params
 
 
+def test_graphhopper_geocode_label_is_complete_without_duplicate_components() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "hits": [
+                    {
+                        "name": "Dave's Hot Chicken",
+                        "housenumber": "5291",
+                        "street": "Gosford Rd",
+                        "city": "Bakersfield",
+                        "state": "California",
+                        "postcode": "93313",
+                        "country": "United States",
+                        "point": {"lat": 35.302, "lng": -119.093},
+                    },
+                    {
+                        "name": "Gosford Rd",
+                        "house_number": 5291,
+                        "street": "Gosford Rd",
+                        "city": "Bakersfield",
+                        "state": "Bakersfield",
+                        "postcode": "93313",
+                        "country": "United States",
+                        "point": {"lat": 35.302, "lng": -119.093},
+                    },
+                ]
+            },
+        )
+
+    async def scenario() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            provider = GraphHopperProvider("secret", base_url="https://mock/v1", client=client)
+            results = await provider.geocode("5291 Gosford Rd", limit=2)
+
+        assert results[0].label == (
+            "Dave's Hot Chicken, 5291 Gosford Rd, Bakersfield, California, 93313, United States"
+        )
+        assert results[1].label == "5291 Gosford Rd, Bakersfield, 93313, United States"
+
+    asyncio.run(scenario())
+
+
 def test_openrouteservice_adapter_geocodes_and_routes_geojson() -> None:
     route_request: list[httpx.Request] = []
 

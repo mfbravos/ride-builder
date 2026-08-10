@@ -103,8 +103,18 @@ def test_offline_end_to_end_build_compare_map_and_export(tmp_path: Path) -> None
     candidates = asyncio.run(DiversifiedCandidateGenerator(provider).generate(template, pois))
 
     assert len(candidates) == template.candidate_count
-    assert provider.calls == template.candidate_count
+    assert provider.calls >= template.candidate_count
     assert all(candidate.score is not None for candidate in candidates)
+    assert len(
+        {
+            tuple(
+                (round(point.latitude, 6), round(point.longitude, 6))
+                for stage in candidate.stages
+                for point in stage.geometry.points
+            )
+            for candidate in candidates
+        }
+    ) == len(candidates)
 
     exporter = RouteFileExporter()
     exported = {

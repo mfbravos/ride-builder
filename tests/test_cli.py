@@ -3,9 +3,10 @@ from itertools import pairwise
 from pathlib import Path
 
 import ridebuilder.cli
-from ridebuilder.cli import main
+from ridebuilder.cli import _write_build_artifacts, main
 from ridebuilder.models import (
     Coordinate,
+    RideTemplate,
     RouteCandidate,
     RouteGeometry,
     RouteMetrics,
@@ -153,11 +154,25 @@ class _BuildProvider:
     ) -> RouteCandidate:
         del constraints
         self.calls += 1
+        profile_offset = list(RoutingProfile).index(profile) * 0.0001
         stages = [
             RouteStage(
                 from_poi_id=f"point-{index}",
                 to_poi_id=f"point-{index + 1}",
-                geometry=RouteGeometry(points=[start, end]),
+                geometry=RouteGeometry(
+                    points=[
+                        Coordinate(
+                            latitude=(
+                                start.latitude
+                                + (end.latitude - start.latitude) * step / 50
+                                + profile_offset * (1 - abs(2 * step / 50 - 1))
+                            ),
+                            longitude=start.longitude
+                            + (end.longitude - start.longitude) * step / 50,
+                        )
+                        for step in range(51)
+                    ]
+                ),
                 metrics=RouteMetrics(
                     distance_meters=10_000,
                     elevation_gain_meters=25,
@@ -204,7 +219,6 @@ def test_build_command_persists_and_exports_complete_run(
             str(output),
             "--database",
             str(database),
-            "--no-map",
             "--rate-limit",
             "10000",
         ]
@@ -218,12 +232,109 @@ def test_build_command_persists_and_exports_complete_run(
     assert (output / "comparison.md").exists()
     assert (output / "manifest.json").exists()
     assert len(list((output / "candidates").glob("*.json"))) == 3
+    alternative_directories = list((output / "alternatives").iterdir())
+    assert len(alternative_directories) == 3
+    assert all(
+        {path.name for path in directory.iterdir()}
+        == {
+            "route.csv",
+            "route.geojson",
+            "route.gpx",
+            "route.json",
+            "route-garmin.gpx",
+            "route-komoot.gpx",
+            "route-ride-with-gps.gpx",
+            "route-staged.gpx",
+            "route.html",
+            "route-notes.md",
+        }
+        for directory in alternative_directories
+    )
+    namespace = {"gpx": "http://www.topografix.com/GPX/1/1"}
+    first_alternative = alternative_directories[0]
+    for filename in (
+        "route.gpx",
+        "route-garmin.gpx",
+        "route-komoot.gpx",
+        "route-ride-with-gps.gpx",
+    ):
+        root = ET.parse(first_alternative / filename).getroot()
+        assert root.find("gpx:rte", namespace) is None
+        assert len(root.findall("gpx:trk/gpx:trkseg", namespace)) == 1
+    staged_root = ET.parse(first_alternative / "route-staged.gpx").getroot()
+    assert len(staged_root.findall("gpx:trk/gpx:trkseg", namespace)) > 1
     with SQLiteStore(database) as store:
         runs = store.list_runs()
         assert len(runs) == 1
         assert runs[0].status is RunStatus.COMPLETE
         assert len(store.load_candidates(runs[0].id)) == 3
-        assert len(store.list_artifacts(runs[0].id)) == 10
+        assert len(store.list_artifacts(runs[0].id)) == 41
         assert (output / "route_decisions.md").exists()
     captured = capsys.readouterr()
     assert "Built 3 candidates with offline-build" in captured.out
+
+
+def test_candidate_primary_gpx_is_universal_even_when_template_default_is_staged(
+    tmp_path: Path,
+) -> None:
+    first = RouteStage(
+        from_poi_id="home",
+        to_poi_id="coffee",
+        geometry=RouteGeometry(
+            points=[
+                Coordinate(latitude=45.5, longitude=-122.7),
+                Coordinate(latitude=45.55, longitude=-122.65),
+            ]
+        ),
+        metrics=RouteMetrics(distance_meters=5_000),
+    )
+    second = RouteStage(
+        from_poi_id="coffee",
+        to_poi_id="home",
+        geometry=RouteGeometry(
+            points=[
+                Coordinate(latitude=45.55, longitude=-122.65),
+                Coordinate(latitude=45.5, longitude=-122.7),
+            ]
+        ),
+        metrics=RouteMetrics(distance_meters=5_000),
+    )
+    candidate = RouteCandidate(
+        id="staged-default",
+        provider="offline",
+        stages=[first, second],
+        metrics=aggregate_metrics([first.metrics, second.metrics]),
+        score=80,
+    )
+    template = RideTemplate.model_validate(
+        {
+            "name": "Staged analysis",
+            "start": "home",
+            "loop": True,
+            "target_distance": "10 km",
+            "theme": "coffee",
+            "stops": ["coffee"],
+            "gpx": {
+                "compatibility_mode": "staged",
+                "include_waypoints": True,
+                "merge_track_segments": False,
+                "include_route_element": False,
+            },
+        }
+    )
+
+    _write_build_artifacts(
+        tmp_path,
+        template,
+        [],
+        [candidate],
+        baseline=None,
+        include_map=False,
+    )
+
+    namespace = {"gpx": "http://www.topografix.com/GPX/1/1"}
+    primary = ET.parse(tmp_path / "alternatives" / candidate.id / "route.gpx").getroot()
+    winner = ET.parse(tmp_path / "winner.gpx").getroot()
+    assert len(primary.findall("gpx:trk/gpx:trkseg", namespace)) == 1
+    assert primary.find("gpx:rte", namespace) is None
+    assert len(winner.findall("gpx:trk/gpx:trkseg", namespace)) == 2

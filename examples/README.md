@@ -22,3 +22,10 @@ The Portland names are fictional and their coordinates are illustrative developm
 Bakersfield preset uses real destinations and sourced corridor geometry, but it is not a claim
 about current business status, construction, road access, or ride safety. Verify those details
 before riding any generated route.
+
+Loading the Bakersfield preset in the local page does not immediately route it: first review the
+verified start/restaurant pins and adjust any entrance that is wrong. Editing the form creates a
+normal custom ride, which still receives route/stage quality analysis but receives verified
+corridor credit only where the retained configuration and routed geometry support it. Route
+badges and warnings compare measured generated candidates; they do not certify that any route or
+business is currently suitable, accessible, or safe.

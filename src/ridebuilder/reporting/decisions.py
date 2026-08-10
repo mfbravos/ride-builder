@@ -16,7 +16,7 @@ class RouteDecisionReportGenerator:
     ) -> str:
         if not candidates:
             raise ValueError("at least one candidate is required")
-        ranked = sorted(candidates, key=lambda candidate: (-(candidate.score or 0), candidate.id))
+        ranked = list(candidates)
         winner = ranked[0]
         names = {poi.id: poi.name for poi in pois}
         lines = [

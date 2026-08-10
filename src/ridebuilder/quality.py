@@ -1259,7 +1259,7 @@ def _weighted_required(
     qualities: list[GeometryQualityMetrics], distances: list[float], field: str
 ) -> float:
     total = max(sum(distances), 1)
-    return (
+    return _clamp(
         sum(
             float(getattr(quality, field)) * distance
             for quality, distance in zip(qualities, distances, strict=True)
@@ -1279,7 +1279,7 @@ def _weighted_optional(
     total = sum(distance for _, distance in available)
     if total == 0:
         return None
-    return sum(value * distance for value, distance in available) / total
+    return _clamp(sum(value * distance for value, distance in available) / total)
 
 
 def _percent_or_none(numerator: float, denominator: float, known: float) -> float | None:

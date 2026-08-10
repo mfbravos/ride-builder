@@ -164,13 +164,7 @@ class GraphHopperProvider(BaseRoutingProvider):
             for hit_value in hits:
                 hit = _object(hit_value)
                 point = _object(hit["point"])
-                label_parts = [
-                    hit.get("name"),
-                    hit.get("street"),
-                    hit.get("city"),
-                    hit.get("country"),
-                ]
-                label = ", ".join(str(part) for part in label_parts if part)
+                label = _geocoding_label(hit)
                 if not label:
                     raise ValueError
                 score = hit.get("score")
@@ -255,6 +249,48 @@ def _object(value: object) -> dict[str, Any]:
 
 def _optional_float(value: object) -> float | None:
     return float(value) if isinstance(value, int | float) else None
+
+
+def _geocoding_label(hit: Mapping[str, object]) -> str:
+    house_number = _label_component(hit.get("housenumber")) or _label_component(
+        hit.get("house_number")
+    )
+    street = _label_component(hit.get("street"))
+    street_address = " ".join(part for part in (house_number, street) if part)
+    name = _label_component(hit.get("name"))
+
+    # Street results commonly repeat the street in both `name` and `street`.
+    # Keep a venue name, but let the more complete numbered street line win.
+    if name and street and _label_key(name) == _label_key(street):
+        name = ""
+
+    parts = [
+        name,
+        street_address,
+        _label_component(hit.get("city")),
+        _label_component(hit.get("state")),
+        _label_component(hit.get("postcode")),
+        _label_component(hit.get("country")),
+    ]
+    unique_parts: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        key = _label_key(part)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        unique_parts.append(part)
+    return ", ".join(unique_parts)
+
+
+def _label_component(value: object) -> str:
+    if not isinstance(value, str | int | float) or isinstance(value, bool):
+        return ""
+    return " ".join(str(value).split())
+
+
+def _label_key(value: str) -> str:
+    return value.casefold()
 
 
 def _path_details(value: object, point_count: int) -> dict[str, list[PathDetailSpan]]:

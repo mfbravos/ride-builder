@@ -9,6 +9,7 @@ from ridebuilder.candidates.diversified import (
     _candidate_rank_key,
     _corridor_extension_plans,
     _corridor_flow_repair_plans,
+    _deduplicate_geometry_candidates,
 )
 from ridebuilder.corridors import VerifiedCorridor
 from ridebuilder.geocoding import GeocodingResult
@@ -30,9 +31,15 @@ from ridebuilder.routing.common import aggregate_metrics
 
 
 class CandidateProvider:
-    def __init__(self, *, geographic_distances: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        geographic_distances: bool = False,
+        vary_geometry_by_profile: bool = True,
+    ) -> None:
         self.profiles: list[RoutingProfile] = []
         self.geographic_distances = geographic_distances
+        self.vary_geometry_by_profile = vary_geometry_by_profile
 
     @property
     def name(self) -> str:
@@ -56,11 +63,27 @@ class CandidateProvider:
     ) -> RouteCandidate:
         del constraints
         self.profiles.append(profile)
+        profile_offset = (
+            list(RoutingProfile).index(profile) * 0.0001 if self.vary_geometry_by_profile else 0
+        )
         stages = [
             RouteStage(
                 from_poi_id=f"point-{index}",
                 to_poi_id=f"point-{index + 1}",
-                geometry=RouteGeometry(points=[start, end]),
+                geometry=RouteGeometry(
+                    points=[
+                        Coordinate(
+                            latitude=(
+                                start.latitude
+                                + (end.latitude - start.latitude) * step / 20
+                                + profile_offset * (1 - abs(2 * step / 20 - 1))
+                            ),
+                            longitude=start.longitude
+                            + (end.longitude - start.longitude) * step / 20,
+                        )
+                        for step in range(21)
+                    ]
+                ),
                 metrics=RouteMetrics(
                     distance_meters=(
                         haversine_meters(start, end) * 1.2 if self.geographic_distances else 10_000
@@ -167,6 +190,68 @@ def test_fixed_order_candidates_are_diversified_by_routing_profile() -> None:
         RoutingProfile.GRAVEL,
     ]
     assert all(candidate.stages[0].to_poi_id == "a" for candidate in candidates)
+    assert all(candidate.quality is not None for candidate in candidates)
+
+
+def test_fixed_candidates_deduplicate_identical_provider_geometry() -> None:
+    template = RideTemplate.model_validate(
+        {
+            "name": "One honest route",
+            "start": "home",
+            "target_distance": "30 km",
+            "theme": "coffee",
+            "stops": ["a", "b"],
+            "candidate_count": 3,
+        }
+    )
+    pois = [_poi("home", -122.7, category="start"), _poi("a", -122.69), _poi("b", -122.68)]
+    provider = CandidateProvider(vary_geometry_by_profile=False)
+
+    candidates = asyncio.run(DiversifiedCandidateGenerator(provider).generate(template, pois))
+
+    assert len(candidates) == 1
+    assert candidates[0].quality is not None
+    assert "generated 1 of 3 requested distinct candidates" in candidates[0].notes
+
+
+def test_corridor_candidate_deduplication_preserves_first_ranked_geometry() -> None:
+    first = _route_candidate(30_000, score=90)
+    duplicate_stage = first.stages[0].model_copy(
+        update={
+            "geometry": RouteGeometry(
+                points=[
+                    first.stages[0].geometry.points[0],
+                    Coordinate(latitude=45.55, longitude=-122.65),
+                    first.stages[0].geometry.points[1],
+                ]
+            )
+        }
+    )
+    duplicate = first.model_copy(
+        update={"id": "same-geometry", "strategy": "scenic", "stages": [duplicate_stage]}
+    )
+    distinct = _route_candidate(31_000, score=80).model_copy(
+        update={
+            "id": "different-geometry",
+            "stages": [
+                first.stages[0].model_copy(
+                    update={
+                        "geometry": RouteGeometry(
+                            points=[
+                                Coordinate(latitude=45.5, longitude=-122.7),
+                                Coordinate(latitude=45.55, longitude=-122.62),
+                                Coordinate(latitude=45.6, longitude=-122.6),
+                            ]
+                        )
+                    }
+                )
+            ],
+        }
+    )
+
+    result = _deduplicate_geometry_candidates([first, duplicate, distinct])
+
+    assert [candidate.id for candidate in result] == [first.id, "different-geometry"]
 
 
 def test_fixed_order_can_generate_one_prescribed_candidate() -> None:

@@ -4,6 +4,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import httpx
+import pytest
 
 from ridebuilder.config import RideTemplateLoader
 from ridebuilder.geocoding import GeocodingResult
@@ -158,7 +159,9 @@ def test_cached_provider_reuses_valid_successful_results(tmp_path: Path) -> None
     asyncio.run(exercise())
 
 
-def test_cached_provider_retries_empty_geocoding_results(tmp_path: Path) -> None:
+def test_cached_provider_briefly_caches_then_retries_empty_geocoding_results(
+    tmp_path: Path,
+) -> None:
     class IntermittentGeocoder(CountingProvider):
         async def geocode(self, query: str, *, limit: int = 5) -> list[GeocodingResult]:
             self.geocode_calls += 1
@@ -174,15 +177,30 @@ def test_cached_provider_retries_empty_geocoding_results(tmp_path: Path) -> None
     async def exercise() -> None:
         raw = IntermittentGeocoder()
         with SQLiteStore(tmp_path / "empty-geocode.sqlite3") as store:
-            provider = CachedRoutingProvider(raw, store)
+            provider = CachedRoutingProvider(raw, store, geocode_negative_ttl_seconds=0.001)
 
             assert await provider.geocode("5291 Gosford Rd", limit=1) == []
+            assert await provider.geocode("5291 GOSFORD RD", limit=1) == []
+            assert raw.geocode_calls == 1
+            time.sleep(0.01)
             recovered = await provider.geocode("5291 Gosford Rd", limit=1)
             assert recovered
             assert await provider.geocode("5291 GOSFORD RD", limit=1) == recovered
             assert raw.geocode_calls == 2
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    "keyword",
+    ["geocode_ttl_seconds", "geocode_negative_ttl_seconds", "route_ttl_seconds"],
+)
+def test_cached_provider_requires_positive_cache_ttls(tmp_path: Path, keyword: str) -> None:
+    with (
+        SQLiteStore(tmp_path / "invalid-ttl.sqlite3") as store,
+        pytest.raises(ValueError, match="cache TTLs must be positive"),
+    ):
+        CachedRoutingProvider(CountingProvider(), store, **{keyword: 0})
 
 
 def test_cached_base_provider_routes_through_individually_cached_stages(tmp_path: Path) -> None:

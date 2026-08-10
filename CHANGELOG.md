@@ -30,3 +30,15 @@
 - Add Flexible, Balanced, and Strict distance policies, bounded target-aware extensions along
   verified bicycle corridors, post-route safety/flow gates, and local-page preferred-range
   controls that correctly override the Bakersfield preset without dropping its corridor data.
+- Add a complete local ride-review workflow: verified or provider-resolved coordinate
+  confirmation with draggable pins, quality analysis for custom rides, geometry-deduplicated
+  Safer/Balanced/Distance choices, selected-candidate maps and metrics, stage warnings, honest
+  avoid-stage fallback, persistent local ride history, and candidate-specific universal,
+  Ride with GPS, Garmin-compatible, Komoot, and staged exports.
+- Harden the loopback web boundary against cross-origin quota use and artifact-path escapes, make
+  completed rides reopenable after restart, and search reordered candidate stages when avoiding a
+  warned segment.
+- Add debounced, keyboard-accessible address search that prefers verified local POIs, falls back
+  to cached GraphHopper geocoding, preserves coordinate provenance, and avoids duplicate lookups;
+  provider searches share one throttle, coalesce in-flight queries, briefly cache misses, and can
+  be disabled from the page without disabling local suggestions.

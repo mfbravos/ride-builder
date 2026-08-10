@@ -37,6 +37,8 @@ class FoliumMapGenerator:
         candidates: list[RouteCandidate],
         pois: list[POI],
         destination: Path,
+        *,
+        comparison: bool = True,
     ) -> Path:
         if not candidates:
             raise MapRenderError("at least one candidate is required")
@@ -68,7 +70,7 @@ class FoliumMapGenerator:
 
         for index, candidate in enumerate(candidates):
             layer = folium.FeatureGroup(
-                name=_candidate_label(index + 1, candidate),
+                name=_candidate_label(index + 1, candidate, comparison=comparison),
                 overlay=True,
                 control=True,
                 show=index == 0,
@@ -86,20 +88,24 @@ class FoliumMapGenerator:
                 ).add_to(layer)
 
         winner = candidates[0]
+        primary_label = "Winner" if comparison else "Route"
         major_layer = folium.FeatureGroup(
-            name="Winner: major-road segments", overlay=True, control=True, show=False
+            name=f"{primary_label}: major-road segments", overlay=True, control=True, show=False
         ).add_to(route_map)
         warning_layer = folium.FeatureGroup(
-            name="Winner: suspected artificial sections", overlay=True, control=True, show=True
+            name=f"{primary_label}: suspected artificial sections",
+            overlay=True,
+            control=True,
+            show=True,
         ).add_to(route_map)
         low_value_diversion_layer = folium.FeatureGroup(
-            name="Winner: low-value short diversions",
+            name=f"{primary_label}: low-value short diversions",
             overlay=True,
             control=True,
             show=True,
         ).add_to(route_map)
         retained_diversion_layer = folium.FeatureGroup(
-            name="Winner: justified short diversions",
+            name=f"{primary_label}: justified short diversions",
             overlay=True,
             control=True,
             show=True,
@@ -219,7 +225,7 @@ class FoliumMapGenerator:
         marker_layer = folium.FeatureGroup(
             name="Adventure stops", overlay=True, control=True, show=True
         ).add_to(route_map)
-        stop_numbers = {poi_id: index for index, poi_id in enumerate(template.stops, start=1)}
+        stop_numbers = _stop_numbers(template, winner)
         for poi in pois:
             coordinate = poi.coordinate or inferred_coordinates.get(poi.id)
             if poi.id not in referenced_ids or coordinate is None:
@@ -250,12 +256,29 @@ class FoliumMapGenerator:
         return _atomic_write(destination, rendered)
 
 
-def _candidate_label(rank: int, candidate: RouteCandidate) -> str:
-    title = "Recommended" if rank == 1 else f"Alternative {rank}"
+def _candidate_label(rank: int, candidate: RouteCandidate, *, comparison: bool) -> str:
+    title = ("Recommended" if rank == 1 else f"Alternative {rank}") if comparison else "Route"
     strategy = f" · {candidate.strategy.replace('_', ' ').title()}" if candidate.strategy else ""
     score = f" · score {candidate.score:.1f}" if candidate.score is not None else ""
     distance = candidate.metrics.distance_meters / 1000
     return f"{title}{strategy} · {distance:.1f} km{score}"
+
+
+def _stop_numbers(template: RideTemplate, candidate: RouteCandidate) -> dict[str, int]:
+    ordered = [
+        waypoint.poi_id
+        for waypoint in sorted(candidate.waypoints, key=lambda waypoint: waypoint.sequence)
+        if waypoint.kind == "stop"
+    ]
+    if not ordered:
+        ordered = []
+        for stage in candidate.stages:
+            for poi_id in (stage.from_poi_id, stage.to_poi_id):
+                if poi_id != template.start and poi_id not in ordered:
+                    ordered.append(poi_id)
+    if not ordered:
+        ordered = list(template.stops)
+    return {poi_id: index for index, poi_id in enumerate(ordered, start=1)}
 
 
 def _stage_tooltip(candidate: RouteCandidate, stage_index: int, poi_names: dict[str, str]) -> str:

@@ -75,6 +75,25 @@ The exporter never creates timestamps. Track-point elevation is included only wh
 normalized provider geometry. Before any route element is written, validation rejects a route
 that consists only of POIs, is much sparser than the track, or has suspiciously large gaps.
 
+The local interface exports every generated candidate independently. `route.gpx` is the
+candidate's universal file, `route-ride-with-gps.gpx` uses `ride_with_gps`,
+`route-komoot.gpx` uses `komoot`, and `route-staged.gpx` uses `staged`.
+`route-garmin.gpx` intentionally uses the conservative `universal` structure rather than
+introducing a nominal profile with different geometry. Selecting a route changes the browser's
+download targets to that candidate's directory; it does not rewrite or relabel the ranked winner.
+
+## Local ride history
+
+Each local web build writes a UTF-8 `ride.json` record beside its artifacts. The object includes a
+schema version, safe local ride ID, build status and timestamps, the validated form request,
+candidate result summaries, and `selectedCandidateId`. Candidate summaries link only to
+allow-listed artifacts under that ride directory. The record is local application state rather
+than a portable route format; use normalized candidate JSON for lossless route interchange.
+
+Custom form rides and checked-in presets both produce normalized `RouteCandidate` JSON with
+attached route and stage quality analysis. Unknown provider classifications remain null or
+unavailable and are never converted into favorable values for display or export.
+
 ## Normalized route JSON
 
 The CLI treats JSON route inputs as serialized `RouteCandidate` objects, not raw provider

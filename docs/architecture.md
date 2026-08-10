@@ -9,12 +9,16 @@ scoring, Markdown comparisons, and interactive Folium maps. Phase 4 completes st
 formats, structured route exports, offline CLI artifact workflows, examples, and end-to-end tests.
 The stabilization milestone adds structured provider capabilities, durable SQLite persistence,
 successful-response caching, cooperative rate limiting, and a complete build command.
+The local-experience milestone adds an explicit coordinate-confirmation boundary, honest
+candidate comparison and selection, per-stage review, local ride history, and
+selected-candidate exports without introducing a public deployment surface.
 
 ## Dependency direction
 
 ```text
 CLI -> configuration/importers/artifacts -> domain models
 CLI -> storage + cached provider -> build artifacts
+local web app -> confirmation/build/history APIs -> existing application services
 route builder -> routing/geocoding ports -> domain models
 candidate generator -> optimizer + route builder + scorer
 provider adapters -> HTTP APIs + routing/geocoding ports
@@ -46,6 +50,7 @@ adapters through dependency injection.
 | `reporting` | Compare candidates for people | protocol and ranked Markdown report |
 | `maps` | Render interactive HTML maps | protocol and toggleable Folium layers |
 | `storage` | Persist POIs, runs, candidates, artifacts, and cache values | versioned SQLite schema |
+| `webapp` / `web_assets` | Private ride setup, review, selection, and history | loopback HTTP boundary plus static HTML/CSS/JS |
 | `utils` | Small cross-cutting helpers only | package boundary |
 
 ## Architectural decisions
@@ -86,14 +91,38 @@ avoid controls, geocoding, metrics, and native alternatives without parsing pros
 
 `CachedRoutingProvider` decorates the routing port. Canonical SHA-256 request keys exclude
 credentials, cached payloads are revalidated through domain models, failures are never cached,
-and expired values are removed on access. `AsyncRateLimiter` spaces high-level provider
-operations; deployments must still configure a rate compatible with their provider plan.
+and expired values are removed on access. Empty geocoding results receive a short negative-cache
+TTL so repeated incomplete searches do not repeatedly spend quota. `AsyncRateLimiter` spaces
+high-level provider operations; deployments must still configure a rate compatible with their
+provider plan. The local autocomplete service coalesces identical in-flight searches and owns one
+serialized provider worker and limiter, so concurrent form fields cannot bypass that spacing.
 
 ### SQLite owns durable build history
 
 Schema version 1 stores imported POIs, run state, ranked normalized candidates, artifact paths,
 and expiring cache values. Foreign keys protect run ownership, candidate ranks are unique within
 a run, and run transitions require the existing state to be `running`.
+
+The local interface also writes one bounded `ride.json` history record beside each web build's
+artifacts. It records the validated request, build state, candidate summaries, and current
+selection so completed rides can be reopened and their selected map/GPX survive a server restart.
+Safe ride and candidate identifiers plus resolved-path containment constrain every artifact URL
+to its own output directory. The HTTP boundary accepts only loopback Host values, JSON writes,
+and same-origin browser requests; this prevents an unrelated website from spending local provider
+quota through a cross-origin form post.
+
+### Coordinates are confirmed before route construction
+
+The local workflow separates location resolution from the expensive route build. Autocomplete
+checks known checked-in places first; with the explicit provider-search control enabled, local
+misses pass through the configured cached geocoder after typing pauses. Selecting a suggestion
+carries its coordinate into confirmation without a second provider query. The browser then
+displays provenance, editable latitude/longitude fields, and draggable pins. The confirmed
+coordinate pairs become normal `POI` inputs for the build, so routing does not silently
+reinterpret an address after the person has reviewed its location. The server—not a browser
+boolean—derives verified status by matching both normalized address and coordinate against
+configured local data. A verified pin therefore describes coordinate provenance, not whether the
+destination or route is currently open or safe.
 
 ### Failures are typed and sanitized
 
@@ -127,6 +156,32 @@ the provider. Small pools receive an exhaustive permutation search; large pools 
 rating/proximity rotations. Provider generation still stops when the requested viable count is
 reached rather than exhaustively routing every combination. If fewer distinct variants exist,
 usable candidates are returned with an explicit note instead of fabricating alternatives.
+
+### Route choices are distinct and evidence-based
+
+The local interface derives Safer, Balanced, and Distance recommendations from the normalized
+candidates that were actually routed and analyzed. Sampling-independent geometry comparison
+prevents an identical path from appearing several times merely because provider profiles or point
+density differ. Its narrow equivalence tolerance deliberately keeps adjacent road and bike-path
+centerlines distinct. A candidate may carry more than one explanatory badge. Distinct candidates
+that do not win a recommendation role remain selectable under their generation-strategy labels.
+Balanced represents overall ranking, Distance represents target proximity, and Safer minimizes
+worst-stage major-road exposure before route-wide exposure, bike infrastructure, and repetition
+are used as tie-breakers; none is a certification of real-world safety.
+
+Candidate selection is durable UI state, not a mutation of route geometry. Maps, metrics,
+stage-level warnings, and downloads all resolve from the selected candidate's own artifact
+directory. The default score-ranked winner remains available, but selection cannot cause a file
+from one candidate to be labeled as another.
+
+### Avoid-stage actions fail honestly
+
+A warned stage is compared with the complete geometry of every other already-generated candidate,
+so a matching leg can move to a different stage when stop order changes. The action switches
+candidates only when geometry overlap and measured road exposure improve by material thresholds.
+If no such candidate exists, the API returns an explicit explanation and suggests changing stop
+order or distance preferences. It does not splice a straight line,
+fabricate a routing constraint, or promise that an unmeasured road is safe.
 
 ### Distance extensions remain bounded and evidence-backed
 
@@ -163,6 +218,12 @@ Markdown reports rank routes and show normalized metrics, stage order, and notes
 place each candidate in a toggleable feature group, infer missing geocoded marker locations from
 route-stage endpoints, escape user text, fit all geometry, and write atomically.
 
+Preset and custom web rides pass through the same candidate-quality analysis before summaries are
+created. The browser exposes distance, score, bicycle-infrastructure, major-road, repeated-road,
+and zigzag metrics together with stage warnings, preserving `unavailable` when evidence is
+missing. Human review remains mandatory because geometry and provider classifications do not
+establish current traffic, construction, legal access, or personal suitability.
+
 ### File formats converge at domain models
 
 YAML, JSON, CSV, and GeoJSON POI records all validate through `POI`; raw provider data never
@@ -194,4 +255,4 @@ SQLite and AI-based components replaceable.
   models.
 - Add provider-native alternative-route parameters when the routing port gains capability
   metadata, allowing more than four distinct fixed-order/profile variants.
-- Persist component score breakdowns alongside candidates when a storage model is introduced.
+- Persist component score breakdowns alongside candidates for richer historical comparisons.
